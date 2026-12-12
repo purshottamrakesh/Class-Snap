@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +7,8 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
 import '../../app.dart';
 import '../../core/database/models/subject.dart';
+import '../../core/feedback/feedback_sheet.dart';
+import '../../core/notifications/notification_service.dart';
 import '../../core/permissions/permission_service.dart';
 import '../../core/permissions/permissions_sheet.dart';
 import '../../core/theme/app_colors.dart';
@@ -40,13 +44,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NotificationService.instance.openFeedbackRequested.addListener(
+      _handleNotificationFeedbackTap,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _runPostFrameSetup());
   }
 
   @override
   void dispose() {
+    NotificationService.instance.openFeedbackRequested.removeListener(
+      _handleNotificationFeedbackTap,
+    );
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _handleNotificationFeedbackTap() {
+    if (!mounted) return;
+    if (NotificationService.instance.openFeedbackRequested.value) {
+      NotificationService.instance.openFeedbackRequested.value = false;
+      FeedbackSheet.show(context);
+    }
   }
 
   @override
@@ -64,6 +82,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         await PermissionService.instance.hasCompletedInitialPrompt();
     if (!prompted && mounted) {
       await PermissionsSheet.show(context, isFirstLaunchPrompt: true);
+    }
+    unawaited(
+      NotificationService.instance.scheduleFirstInstallFeedbackReminder(),
+    );
+    if (mounted && NotificationService.instance.openFeedbackRequested.value) {
+      NotificationService.instance.openFeedbackRequested.value = false;
+      await FeedbackSheet.show(context);
     }
     if (mounted) {
       await _checkUpdatesQuietly();
@@ -115,7 +140,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       final subjects = ref.read(subjectsProvider).valueOrNull ?? [];
       if (subjects.isEmpty) {
         final created = await SubjectPickerSheet.show(context);
-        if (created != null && context.mounted) context.push('/camera');
+        if (created != null && context.mounted) {
+          context.push('/camera', extra: created.id);
+        }
         return;
       }
       if (context.mounted) context.push('/camera');
@@ -415,6 +442,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                                   PermissionsSheet.show(context),
                                               onOpenUpdates: () =>
                                                   AppUpdateSheet.show(context),
+                                              onOpenFeedback: () =>
+                                                  FeedbackSheet.show(context),
                                             ),
                                           ],
                                         ),
@@ -540,6 +569,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                               ),
                                               label: const Text(
                                                 'Updates',
+                                              ),
+                                            ),
+                                            TextButton.icon(
+                                              onPressed: () =>
+                                                  FeedbackSheet.show(
+                                                context,
+                                              ),
+                                              icon: const Icon(
+                                                Icons.star_outline_rounded,
+                                                size: 17,
+                                              ),
+                                              label: const Text(
+                                                'Feedback',
                                               ),
                                             ),
                                           ],
@@ -763,6 +805,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   ),
                   onOpenPermissions: () => PermissionsSheet.show(context),
                   onOpenUpdates: () => AppUpdateSheet.show(context),
+                  onOpenFeedback: () => FeedbackSheet.show(context),
                   onToggleTheme: () {
                     HapticFeedback.selectionClick();
                     ref.read(themeModeProvider.notifier).state =
@@ -899,6 +942,7 @@ class _DesktopNavigationRail extends StatelessWidget {
     required this.onOpenPortability,
     required this.onOpenPermissions,
     required this.onOpenUpdates,
+    required this.onOpenFeedback,
     required this.onToggleTheme,
   });
 
@@ -917,6 +961,7 @@ class _DesktopNavigationRail extends StatelessWidget {
   final VoidCallback onOpenPortability;
   final VoidCallback onOpenPermissions;
   final VoidCallback onOpenUpdates;
+  final VoidCallback onOpenFeedback;
   final VoidCallback onToggleTheme;
 
   @override
@@ -1084,6 +1129,13 @@ class _DesktopNavigationRail extends StatelessWidget {
                   label: 'App Updates · v${AppUpdateService.currentVersion}',
                   accent: AppColors.cyan,
                   onTap: onOpenUpdates,
+                ),
+                const SizedBox(height: 3),
+                _RailActionTile(
+                  icon: Icons.star_outline_rounded,
+                  label: 'Feedback & Star Repo',
+                  accent: AppColors.amber,
+                  onTap: onOpenFeedback,
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 16, 4, 8),
@@ -1823,6 +1875,7 @@ class _CompactVaultStrip extends StatelessWidget {
     required this.onOpenPortability,
     required this.onOpenPermissions,
     required this.onOpenUpdates,
+    required this.onOpenFeedback,
   });
 
   final int subjectCount;
@@ -1832,6 +1885,7 @@ class _CompactVaultStrip extends StatelessWidget {
   final VoidCallback onOpenPortability;
   final VoidCallback onOpenPermissions;
   final VoidCallback onOpenUpdates;
+  final VoidCallback onOpenFeedback;
 
   @override
   Widget build(BuildContext context) {
@@ -1937,6 +1991,26 @@ class _CompactVaultStrip extends StatelessWidget {
                     'Updates',
                     style: TextStyle(
                       color: AppColors.cyan,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              SpringTactile(
+                onTap: onOpenFeedback,
+                focusBorderRadius: AppTheme.pillRadius,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                  ),
+                  child: const Text(
+                    'Feedback',
+                    style: TextStyle(
+                      color: AppColors.amber,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),

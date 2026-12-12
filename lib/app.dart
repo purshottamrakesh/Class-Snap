@@ -29,10 +29,13 @@ final _router = GoRouter(
     ),
     GoRoute(
       path: '/camera',
-      pageBuilder: (context, state) => _fadeSlidePage(
-        key: state.pageKey,
-        child: const CameraScreen(),
-      ),
+      pageBuilder: (context, state) {
+        final lockedSubjectId = state.extra as int?;
+        return _fadeSlidePage(
+          key: state.pageKey,
+          child: CameraScreen(lockedSubjectId: lockedSubjectId),
+        );
+      },
     ),
     GoRoute(
       path: '/folder/:subjectId',

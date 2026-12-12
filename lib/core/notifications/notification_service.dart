@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -20,11 +21,22 @@ class NotificationService {
   static const String _channelName = 'Lecture Reminders';
   static const String _channelDesc =
       'Reminds you 5 minutes before scheduled classes so you can snap slides.';
+  static const String _feedbackChannelId = 'class_snap_feedback';
+  static const String _feedbackChannelName = 'App Feedback & Support';
+  static const String _feedbackChannelDesc =
+      'One-time reminder to share feedback and support Class Snap on GitHub.';
   static const String _remindersEnabledKey =
       'class_snap_lecture_reminders_enabled';
+  static const String _feedbackScheduledKey =
+      'class_snap_feedback_notif_scheduled_v1';
 
   static const int _timetableIdBase = 1000;
   static const int _maxTimetableNotifications = 50;
+  static const int _feedbackNotificationId = 9002;
+  static const Duration feedbackDelay = Duration(hours: 12);
+
+  /// Fires `true` when the user taps the 12-hour feedback/star notification.
+  final ValueNotifier<bool> openFeedbackRequested = ValueNotifier<bool>(false);
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -61,6 +73,11 @@ class NotificationService {
         android: androidSettings,
         iOS: darwinSettings,
       ),
+      onDidReceiveNotificationResponse: (response) {
+        if (response.payload == 'feedback') {
+          openFeedbackRequested.value = true;
+        }
+      },
     );
 
     if (Platform.isAndroid) {
@@ -74,7 +91,23 @@ class NotificationService {
           importance: Importance.high,
         ),
       );
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _feedbackChannelId,
+          _feedbackChannelName,
+          description: _feedbackChannelDesc,
+          importance: Importance.defaultImportance,
+        ),
+      );
     }
+
+    try {
+      final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+      if ((launchDetails?.didNotificationLaunchApp ?? false) &&
+          launchDetails?.notificationResponse?.payload == 'feedback') {
+        openFeedbackRequested.value = true;
+      }
+    } catch (_) {}
 
     _initialized = true;
   }
@@ -227,6 +260,61 @@ class NotificationService {
       notificationDetails: _buildDetails(),
       payload: 'test',
     );
+  }
+
+  NotificationDetails _buildFeedbackDetails() {
+    return const NotificationDetails(
+      android: AndroidNotificationDetails(
+        _feedbackChannelId,
+        _feedbackChannelName,
+        channelDescription: _feedbackChannelDesc,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+        icon: '@mipmap/ic_launcher',
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: false,
+        presentBanner: true,
+        presentList: true,
+        presentSound: true,
+      ),
+    );
+  }
+
+  /// Schedules a single friendly feedback & GitHub star notification 12 hours
+  /// after initial install for new users (only once per device install).
+  Future<void> scheduleFirstInstallFeedbackReminder() async {
+    if (!_isMobileNative) return;
+    try {
+      final alreadyScheduled = await _prefs.read(key: _feedbackScheduledKey);
+      if (alreadyScheduled == 'true') return;
+
+      final perm = await Permission.notification.status;
+      if (!perm.isGranted && !perm.isProvisional) return;
+
+      await initialize();
+      final scheduledTime =
+          computeFeedbackScheduleTime(tz.TZDateTime.now(tz.local));
+      await _plugin.zonedSchedule(
+        id: _feedbackNotificationId,
+        scheduledDate: scheduledTime,
+        notificationDetails: _buildFeedbackDetails(),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        title: 'Like Class Snap?',
+        body: 'Give us your feedback and support us with a star on GitHub!',
+        payload: 'feedback',
+      );
+      await _prefs.write(key: _feedbackScheduledKey, value: 'true');
+    } catch (_) {
+      // Never crash startup or permission setup if OS rejects background alarms.
+    }
+  }
+
+  /// Computes exact 12-hour post-install reminder timestamp for testing & scheduling.
+  @visibleForTesting
+  static tz.TZDateTime computeFeedbackScheduleTime(tz.TZDateTime installedAt) {
+    return installedAt.add(feedbackDelay);
   }
 
   static tz.TZDateTime _nextWeeklyInstance({

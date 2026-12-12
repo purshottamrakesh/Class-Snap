@@ -488,7 +488,7 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
           : SpringTactile(
         onTap: () {
           ref.read(selectedSubjectIdProvider.notifier).state = widget.subjectId;
-          context.push('/camera');
+          context.push('/camera', extra: widget.subjectId);
         },
         focusBorderRadius: AppTheme.pillRadius,
         semanticLabel: 'Snap lecture slide',
@@ -758,7 +758,10 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
                                             .read(selectedSubjectIdProvider
                                                 .notifier)
                                             .state = widget.subjectId;
-                                        context.push('/camera');
+                                        context.push(
+                                          '/camera',
+                                          extra: widget.subjectId,
+                                        );
                                       }
                                     : () => setState(() => _filterStatus = null),
                               )

@@ -6,6 +6,8 @@ import 'package:class_snap/core/database/models/note_item.dart';
 import 'package:class_snap/core/database/models/slide_item.dart';
 import 'package:class_snap/core/database/models/subject.dart';
 import 'package:class_snap/core/database/models/timetable_slot.dart';
+import 'package:class_snap/core/feedback/feedback_sheet.dart';
+import 'package:class_snap/core/notifications/notification_service.dart';
 import 'package:class_snap/core/permissions/permissions_sheet.dart';
 import 'package:class_snap/core/updates/app_update_service.dart';
 import 'package:class_snap/core/updates/app_update_sheet.dart';
@@ -26,6 +28,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 class _EmptySubjectsNotifier extends SubjectsNotifier {
   @override
@@ -41,6 +45,26 @@ class _TestSubjectsNotifier extends SubjectsNotifier {
           colorHex: '#6366F1',
           slideCount: 1,
           createdAt: 1,
+        ),
+      ];
+}
+
+class _MultiSubjectsNotifier extends SubjectsNotifier {
+  @override
+  Future<List<Subject>> build() async => const [
+        Subject(
+          id: 1,
+          name: 'Operating Systems',
+          colorHex: '#6366F1',
+          slideCount: 1,
+          createdAt: 1,
+        ),
+        Subject(
+          id: 2,
+          name: 'Data Mining',
+          colorHex: '#06B6D4',
+          slideCount: 3,
+          createdAt: 2,
         ),
       ];
 }
@@ -635,6 +659,7 @@ void main() {
       expect(find.text('Timetable'), findsOneWidget);
       expect(find.text('Access'), findsOneWidget);
       expect(find.text('Updates'), findsOneWidget);
+      expect(find.text('Feedback'), findsOneWidget);
       expect(find.text('Offline vault · On-device RAG'), findsNothing);
       await tester.tap(find.text('Backup'));
       await tester.pumpAndSettle();
@@ -876,6 +901,160 @@ void main() {
       await tester.tap(find.byIcon(Icons.tune_rounded));
       await tester.pumpAndSettle();
       expect(find.byType(Slider), findsOneWidget);
+    });
+  });
+
+  group('Capture Details, Home Folder Choice & Feedback', () {
+    testWidgets(
+        'CaptureDetailsSheet requires choosing available folder from Home and saves topic + note',
+        (WidgetTester tester) async {
+      CaptureDetailsResult? capturedResult;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsProvider.overrideWith(_MultiSubjectsNotifier.new),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: FilledButton(
+                    onPressed: () async {
+                      capturedResult = await CaptureDetailsSheet.show(
+                        context,
+                        photoCount: 1,
+                        lockSubject: false,
+                      );
+                    },
+                    child: const Text('Open Sheet'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Sheet'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Save Captured Slide'), findsOneWidget);
+      expect(find.text('Save to Subject Folder'), findsOneWidget);
+      expect(find.text('Operating Systems'), findsOneWidget);
+      expect(find.text('Data Mining'), findsOneWidget);
+      expect(find.text('New Subject'), findsOneWidget);
+
+      // Tapping Save Slide without picking a folder shows helpful validation.
+      await tester.tap(find.text('Save Slide'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Please choose a subject folder above to save.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Data Mining'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Topic Title (Optional)'),
+        'Apriori Pruning',
+      );
+      await tester.enterText(
+        find.widgetWithText(
+          TextField,
+          'Brief Description / Sticky Notes (Optional)',
+        ),
+        'Important 10-mark exam theorem',
+      );
+      await tester.tap(find.text('Save Slide'));
+      await tester.pumpAndSettle();
+
+      expect(capturedResult, isNotNull);
+      expect(capturedResult!.subjectId, 2);
+      expect(capturedResult!.topicLabel, 'Apriori Pruning');
+      expect(capturedResult!.noteText, 'Important 10-mark exam theorem');
+    });
+
+    testWidgets(
+        'CaptureDetailsSheet skips folder choice when opened directly from Subject Folder',
+        (WidgetTester tester) async {
+      CaptureDetailsResult? capturedResult;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsProvider.overrideWith(_MultiSubjectsNotifier.new),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: FilledButton(
+                    onPressed: () async {
+                      capturedResult = await CaptureDetailsSheet.show(
+                        context,
+                        photoCount: 1,
+                        lockSubject: true,
+                        initialSubjectId: 1,
+                        fixedSubjectName: 'Operating Systems',
+                      );
+                    },
+                    child: const Text('Open Folder Capture Sheet'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Folder Capture Sheet'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add Topic & Sticky Note'), findsOneWidget);
+      expect(find.text('Save to Subject Folder'), findsNothing);
+      expect(
+        find.textContaining('Stored in Operating Systems'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Topic Title (Optional)'),
+        'Paging',
+      );
+      await tester.tap(find.text('Save Details'));
+      await tester.pumpAndSettle();
+
+      expect(capturedResult, isNotNull);
+      expect(capturedResult!.subjectId, 1);
+      expect(capturedResult!.topicLabel, 'Paging');
+    });
+
+    testWidgets('FeedbackSheet renders email feedback and GitHub star CTA',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: FeedbackSheet(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Share Feedback & Support'), findsOneWidget);
+      expect(find.text('Star Repo'), findsOneWidget);
+      expect(find.text('Send Feedback Email'), findsOneWidget);
+      expect(find.text('purshottamrakesh0@gmail.com'), findsOneWidget);
+    });
+
+    test('computeFeedbackScheduleTime schedules 12 hours after install', () {
+      tz_data.initializeTimeZones();
+      final installedAt = tz.TZDateTime(tz.UTC, 2026, 12, 12, 8, 30);
+      final scheduled =
+          NotificationService.computeFeedbackScheduleTime(installedAt);
+      expect(scheduled.difference(installedAt), const Duration(hours: 12));
+      expect(scheduled.hour, 20);
+      expect(scheduled.minute, 30);
     });
   });
 }

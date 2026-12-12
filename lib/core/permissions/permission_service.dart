@@ -168,7 +168,12 @@ class PermissionService {
     final status = await Permission.notification.status;
     if (status.isGranted || status.isProvisional) return true;
     final next = await Permission.notification.request();
-    return next.isGranted || next.isProvisional;
+    final granted = next.isGranted || next.isProvisional;
+    if (granted) {
+      await NotificationService.instance
+          .scheduleFirstInstallFeedbackReminder();
+    }
+    return granted;
   }
 
   Future<PermissionStatus> requestSingle(AppPermissionKind kind) async {
@@ -195,6 +200,7 @@ class PermissionService {
     await ensureMicrophonePermission();
     await ensureStoragePermission();
     await ensureNotificationPermission();
+    await NotificationService.instance.scheduleFirstInstallFeedbackReminder();
     await markInitialPromptCompleted();
     return checkAll();
   }

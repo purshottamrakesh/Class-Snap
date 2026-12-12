@@ -62,7 +62,11 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
 
   /// Saves a captured JPEG to `app_vault/subjects/sub_{id}/slides/` and appends
   /// it to SQLite with `sort_order = MAX + 1`.
-  Future<SlideItem> addCapturedSlide(File rawPhoto, {String topicLabel = ''}) async {
+  Future<SlideItem> addCapturedSlide(
+    File rawPhoto, {
+    String topicLabel = '',
+    String noteText = '',
+  }) async {
     final relPath = await LocalFileService.instance.saveSlideImage(
       subjectId: arg,
       sourceFile: rawPhoto,
@@ -71,7 +75,8 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     final inserted = await DbHelper.instance.insertSlide(
       SlideItem(
         subjectId: arg,
-        topicLabel: topicLabel,
+        topicLabel: topicLabel.trim(),
+        noteText: noteText.trim(),
         imageRelPath: relPath,
         sortOrder: nextOrder,
         capturedAt: DateTime.now().millisecondsSinceEpoch,
@@ -89,19 +94,21 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     Uint8List bytes, {
     String? fileName,
     String topicLabel = '',
+    String noteText = '',
   }) async {
     if (kIsWeb) {
       return addWebImageBytes(
         bytes,
         fileName: fileName,
         topicLabel: topicLabel,
+        noteText: noteText,
       );
     }
     final ext = (fileName != null && fileName.contains('.'))
         ? fileName.split('.').last
         : 'jpg';
-    final cleanLabel = topicLabel.isNotEmpty
-        ? topicLabel
+    final cleanLabel = topicLabel.trim().isNotEmpty
+        ? topicLabel.trim()
         : (fileName ?? '').replaceAll(RegExp(r'\.[^.]+$'), '').trim();
     final relPath = await LocalFileService.instance.saveSlideBytes(
       subjectId: arg,
@@ -113,6 +120,7 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
       SlideItem(
         subjectId: arg,
         topicLabel: cleanLabel,
+        noteText: noteText.trim(),
         imageRelPath: relPath,
         sortOrder: nextOrder,
         capturedAt: DateTime.now().millisecondsSinceEpoch,
@@ -128,13 +136,16 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
   Future<SlideItem> addWebSlide({
     required String imageUrl,
     String topicLabel = '',
+    String noteText = '',
   }) async {
     final nextOrder = _webSlides.length;
     final inserted = SlideItem(
       id: _nextWebSlideId++,
       subjectId: arg,
-      topicLabel:
-          topicLabel.isEmpty ? 'Slide ${nextOrder + 1}' : topicLabel.trim(),
+      topicLabel: topicLabel.trim().isEmpty
+          ? 'Slide ${nextOrder + 1}'
+          : topicLabel.trim(),
+      noteText: noteText.trim(),
       imageRelPath: imageUrl,
       sortOrder: nextOrder,
       capturedAt: DateTime.now().millisecondsSinceEpoch,
@@ -149,6 +160,7 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     Uint8List bytes, {
     String? fileName,
     String topicLabel = '',
+    String noteText = '',
   }) async {
     final ext = (fileName?.split('.').last ?? 'png').toLowerCase();
     final mime = switch (ext) {
@@ -158,10 +170,14 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
       _ => 'image/jpeg',
     };
     final dataUri = 'data:$mime;base64,${base64Encode(bytes)}';
-    final cleanLabel = topicLabel.isNotEmpty
-        ? topicLabel
+    final cleanLabel = topicLabel.trim().isNotEmpty
+        ? topicLabel.trim()
         : (fileName ?? '').replaceAll(RegExp(r'\.[^.]+$'), '');
-    return addWebSlide(imageUrl: dataUri, topicLabel: cleanLabel);
+    return addWebSlide(
+      imageUrl: dataUri,
+      topicLabel: cleanLabel,
+      noteText: noteText,
+    );
   }
 
   /// Optimistically reorders slides in memory and persists via atomic SQLite batch.
