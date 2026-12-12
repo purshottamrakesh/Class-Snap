@@ -467,7 +467,7 @@ void main() {
       expect(
         AppUpdateService.isAllowedReleaseUri(
           Uri.parse(
-            'https://github.com/thisissaditya/Class-Snap/releases/download/v1.0.1/Class-Snap.apk',
+            'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.0.1/Class-Snap.apk',
           ),
         ),
         isTrue,
@@ -480,7 +480,7 @@ void main() {
       );
       expect(
         AppUpdateService.isAllowedReleaseUri(
-          Uri.parse('http://github.com/thisissaditya/Class-Snap/releases'),
+          Uri.parse('http://github.com/purshottamrakesh/Class-Snap/releases'),
         ),
         isFalse,
       );
@@ -494,19 +494,19 @@ void main() {
             'tag_name': 'v1.3.0',
             'name': 'Class Snap v1.3.0',
             'html_url':
-                'https://github.com/thisissaditya/Class-Snap/releases/tag/v1.3.0',
+                'https://github.com/purshottamrakesh/Class-Snap/releases/tag/v1.3.0',
             'body':
                 'Added new export tools.\n<!-- class_snap_meta:{"min_version":"1.3.0","required":true,"billing_available":true} -->',
             'assets': [
               {
                 'name': 'Class-Snap-v1.3.0.apk',
                 'browser_download_url':
-                    'https://github.com/thisissaditya/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0.apk',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0.apk',
               },
               {
                 'name': 'Class-Snap-v1.3.0-iOS-unsigned.ipa',
                 'browser_download_url':
-                    'https://github.com/thisissaditya/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0-iOS-unsigned.ipa',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0-iOS-unsigned.ipa',
               },
             ],
           }),
@@ -776,7 +776,7 @@ void main() {
                   notes: 'Release signed for seamless in-place updates.',
                   releasePageUri: AppUpdateService.releasesPageUri,
                   apkDownloadUri: Uri.parse(
-                    'https://github.com/thisissaditya/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0.apk',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0.apk',
                   ),
                 ),
               ),

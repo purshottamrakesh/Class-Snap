@@ -13,7 +13,7 @@ class FeedbackSheet extends StatefulWidget {
 
   static const String feedbackEmail = 'purshottamrakesh0@gmail.com';
   static final Uri repoUri = Uri.parse(
-    'https://github.com/thisissaditya/Class-Snap',
+    'https://github.com/purshottamrakesh/Class-Snap',
   );
 
   static Future<void> show(BuildContext context) {
@@ -237,7 +237,7 @@ class _FeedbackSheetState extends State<FeedbackSheet> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'github.com/thisissaditya/Class-Snap',
+                          'github.com/purshottamrakesh/Class-Snap',
                           style: Theme.of(context)
                               .textTheme
                               .bodySmall

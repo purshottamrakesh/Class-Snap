@@ -77,7 +77,7 @@ class AppUpdateService {
 
   static const String currentVersion = '1.2.3';
   static const int currentBuild = 6;
-  static const String repoOwner = 'thisissaditya';
+  static const String repoOwner = 'purshottamrakesh';
   static const String repoName = 'Class-Snap';
 
   static final Uri releasesPageUri = Uri.parse(
@@ -134,7 +134,8 @@ class AppUpdateService {
     if (uri == null || uri.scheme.toLowerCase() != 'https') return false;
     final host = uri.host.toLowerCase();
     if (host == 'github.com') {
-      return uri.path.startsWith('/$repoOwner/$repoName/');
+      return uri.path.startsWith('/$repoOwner/$repoName/') ||
+          uri.path.startsWith('/thisissaditya/$repoName/');
     }
     return host == 'objects.githubusercontent.com' ||
         host == 'release-assets.githubusercontent.com';

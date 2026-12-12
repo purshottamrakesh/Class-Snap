@@ -3,11 +3,11 @@
 **Offline-first lecture slide vault, voice-context recorder, and grounded on-device RAG study assistant for Android, iPhone (iOS), and Web** — zero shared backend cost, zero pre-seeded dummy clutter, and downloadable directly from GitHub Releases.
 
 <p align="center">
-  <a href="https://github.com/thisissaditya/Class-Snap/releases/latest">
+  <a href="https://github.com/purshottamrakesh/Class-Snap/releases/latest">
     <img src="https://img.shields.io/badge/Download-Android%20APK%20%2B%20iOS%20IPA-6366F1?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK and iOS IPA" />
   </a>
-  <a href="https://github.com/thisissaditya/Class-Snap/releases">
-    <img src="https://img.shields.io/github/downloads/thisissaditya/Class-Snap/total?style=for-the-badge&label=Total%20Downloads&color=8B5CF6" alt="Total GitHub Release Downloads" />
+  <a href="https://github.com/purshottamrakesh/Class-Snap/releases">
+    <img src="https://img.shields.io/github/downloads/purshottamrakesh/Class-Snap/total?style=for-the-badge&label=Total%20Downloads&color=8B5CF6" alt="Total GitHub Release Downloads" />
   </a>
   <a href="#download--install-android-apk--ios-iphone">
     <img src="https://img.shields.io/badge/Platforms-Android%20%7C%20iPhone%20iOS%20%7C%20Web-06B6D4?style=for-the-badge&logo=flutter&logoColor=white" alt="Android, iPhone iOS, and Web" />
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-> **Quick Links:** [**Download Latest APK / IPA**](https://github.com/thisissaditya/Class-Snap/releases/latest) · [**Android Install**](#android-apk-any-device) · [**iPhone / iOS Setup**](#iphone--ipad-ios-variant) · [**Run Web View**](#run-web-view-locally)
+> **Quick Links:** [**Download Latest APK / IPA**](https://github.com/purshottamrakesh/Class-Snap/releases/latest) · [**Android Install**](#android-apk-any-device) · [**iPhone / iOS Setup**](#iphone--ipad-ios-variant) · [**Run Web View**](#run-web-view-locally)
 
 ---
 
@@ -41,13 +41,13 @@
 ## Download & Install (Android APK & iOS iPhone)
 
 ### Android APK (Any Device)
-1. Open [**GitHub Releases (Latest)**](https://github.com/thisissaditya/Class-Snap/releases/latest).
+1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest).
 2. Download `Class-Snap-v1.2.3.apk` (universal release-signed APK for `armeabi-v7a`, `arm64-v8a`, and `x86_64`, plus optional `.sha256` verification file).
 3. Allow **Install unknown apps** for your browser or file manager (Android 7.0+ / `minSdk 24`) and install. *(Upgrading from a pre-`v1.2.2` preview? Export **Backup → Export Vault (.zip)** first, uninstall the old preview, install `v1.2.3`, and tap **Restore (.zip)** — from `v1.2.2+` onward, every future update installs smoothly in-place without uninstalling or losing data.)*
 4. On first launch, tap **Allow All Permissions** in the setup sheet (or grant individually) for **Camera**, **Microphone (Voice Notes)**, **Local Storage / Photos**, and **Lecture Notifications**.
 
 ### iPhone / iPad (iOS Variant)
-1. Open [**GitHub Releases (Latest)**](https://github.com/thisissaditya/Class-Snap/releases/latest) and download `Class-Snap-v1.2.3-iOS-unsigned.ipa` to sideload via **AltStore**, **SideStore**, or **Sideloadly**, OR build directly from source on macOS (`ios/` configured for iOS 15.0+ Swift Package Manager):
+1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest) and download `Class-Snap-v1.2.3-iOS-unsigned.ipa` to sideload via **AltStore**, **SideStore**, or **Sideloadly**, OR build directly from source on macOS (`ios/` configured for iOS 15.0+ Swift Package Manager):
    ```bash
    flutter config --enable-swift-package-manager
    flutter pub get
@@ -56,7 +56,7 @@
 2. Includes full native iOS permission declarations (`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`), background audio support, Apple **Files** document sharing (`UIFileSharingEnabled`), Keychain BYOK storage, and local `UNUserNotificationCenter` class reminders.
 
 > [!NOTE]
-> **Built-In In-App Updates (`AppUpdateService`):** Class Snap periodically checks `api.github.com/repos/thisissaditya/Class-Snap/releases/latest` (opt-out toggleable under **App Updates**), sends zero personal/device data, and redirects safely to verified GitHub Release/APK/IPA links whenever a new version, feature module, or billing update ships — never crashing when offline.
+> **Built-In In-App Updates (`AppUpdateService`):** Class Snap periodically checks `api.github.com/repos/purshottamrakesh/Class-Snap/releases/latest` (opt-out toggleable under **App Updates**), sends zero personal/device data, and redirects safely to verified GitHub Release/APK/IPA links whenever a new version, feature module, or billing update ships — never crashing when offline.
 
 ---
 
@@ -111,7 +111,7 @@
   - Blocks **Zip-Slip** attacks (rejects `..`, `\`, drive prefixes, absolute paths, NUL/control bytes, and symbolic/hard links).
   - Enforces **Zip-Bomb** ceilings (150 MB input cap, 5,000 max entries, 50 MB per file, 250 MB running decompressed ceiling verified against actual decompressed byte counts).
   - Validates `manifest.json`, `database.json` schemas, and foreign-key integrity before staging `app_vault/` files and executing an atomic SQLite replacement transaction with directory rollback.
-- **Supply-Chain Verified In-App Updates:** `AppUpdateService.isAllowedReleaseUri` restricts update downloads exclusively to `https://github.com/thisissaditya/Class-Snap/` and official GitHub release asset CDN hosts (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`).
+- **Supply-Chain Verified In-App Updates:** `AppUpdateService.isAllowedReleaseUri` restricts update downloads exclusively to `https://github.com/purshottamrakesh/Class-Snap/` and official GitHub release asset CDN hosts (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`).
 
 ---
 
@@ -123,7 +123,7 @@
 
 ### Run Static Analysis & Automated Tests
 ```bash
-git clone https://github.com/thisissaditya/Class-Snap.git
+git clone https://github.com/purshottamrakesh/Class-Snap.git
 cd Class-Snap
 flutter pub get
 flutter analyze --no-fatal-infos
@@ -202,4 +202,4 @@ test/
 
 ## License
 
-Built for students, by [@thisissaditya](https://github.com/thisissaditya).
+Built for students, by [@purshottamrakesh](https://github.com/purshottamrakesh).
