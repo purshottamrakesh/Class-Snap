@@ -86,6 +86,7 @@ class SubjectsNotifier extends AsyncNotifier<List<Subject>> {
     required String name,
     required String colorHex,
     String iconKey = 'book',
+    int? examDateMs,
   }) async {
     if (kIsWeb) {
       final created = Subject(
@@ -94,6 +95,7 @@ class SubjectsNotifier extends AsyncNotifier<List<Subject>> {
         colorHex: colorHex,
         iconKey: iconKey,
         createdAt: DateTime.now().millisecondsSinceEpoch,
+        examDateMs: examDateMs,
       );
       _webSubjects.add(created);
       ref.read(selectedSubjectIdProvider.notifier).state = created.id;
@@ -106,11 +108,28 @@ class SubjectsNotifier extends AsyncNotifier<List<Subject>> {
       colorHex: colorHex,
       iconKey: iconKey,
       createdAt: DateTime.now().millisecondsSinceEpoch,
+      examDateMs: examDateMs,
     );
     final inserted = await _db.insertSubject(subject);
     ref.read(selectedSubjectIdProvider.notifier).state = inserted.id;
     await refresh();
     return inserted;
+  }
+
+  Future<void> updateExamDate(Subject subject, int? examDateMs) async {
+    final updated = examDateMs == null
+        ? subject.copyWith(clearExamDate: true)
+        : subject.copyWith(examDateMs: examDateMs);
+    if (kIsWeb) {
+      final idx = _webSubjects.indexWhere((s) => s.id == subject.id);
+      if (idx != -1) {
+        _webSubjects[idx] = updated;
+      }
+      await refresh();
+      return;
+    }
+    await _db.updateSubject(updated);
+    await refresh();
   }
 
   Future<void> renameSubject(Subject subject, String newName) async {

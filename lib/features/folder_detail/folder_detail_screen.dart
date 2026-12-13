@@ -160,21 +160,27 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
       await PermissionService.instance.ensureStoragePermission();
       final picked = await FilePicker.pickFiles(type: FileType.image);
       if (picked.isEmpty || !mounted) return;
-      final file = picked.first;
-      if (!kIsWeb && file.path != null) {
-        await ref
-            .read(slidesBySubjectProvider(widget.subjectId).notifier)
-            .addCapturedSlide(File(file.path!));
-      } else {
-        final bytes = await file.readAsBytes();
-        await ref
-            .read(slidesBySubjectProvider(widget.subjectId).notifier)
-            .addImportedImageBytes(bytes, fileName: file.name);
+      final notifier =
+          ref.read(slidesBySubjectProvider(widget.subjectId).notifier);
+      var importedCount = 0;
+      String? lastName;
+      for (final file in picked) {
+        if (!kIsWeb && file.path != null) {
+          await notifier.addCapturedSlide(File(file.path!));
+        } else {
+          final bytes = await file.readAsBytes();
+          await notifier.addImportedImageBytes(bytes, fileName: file.name);
+        }
+        importedCount += 1;
+        lastName = file.name;
       }
       if (!mounted) return;
+      final message = importedCount == 1
+          ? 'Added "$lastName" to subject vault.'
+          : 'Added $importedCount slides to subject vault.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Added "${file.name}" to subject vault.'),
+          content: Text(message),
           behavior: SnackBarBehavior.floating,
         ),
       );

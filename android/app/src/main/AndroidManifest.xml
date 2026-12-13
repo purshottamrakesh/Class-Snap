@@ -25,6 +25,9 @@
     <!-- Optional: Opt-in BYOK AI queries and GitHub Release update checks (zero telemetry) -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
+    <!-- In-app APK upgrade launcher (Android 8.0+) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+
     <application
         android:label="Class Snap"
         android:name="${applicationName}"
@@ -49,6 +52,17 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+
+        <!-- FileProvider for in-place APK upgrades and single-slide / ZIP sharing -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- Scheduled lecture reminder receivers (flutter_local_notifications) -->
         <receiver

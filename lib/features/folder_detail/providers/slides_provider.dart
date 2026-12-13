@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/database/db_helper.dart';
 import '../../../core/database/models/slide_item.dart';
 import '../../../core/storage/local_file_service.dart';
+import '../../../core/study/study_streak_service.dart';
 import '../../dashboard/providers/subjects_provider.dart';
 import '../../ocr/services/ocr_queue_service.dart';
 
@@ -84,6 +87,7 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     );
     await refresh();
     ref.invalidate(subjectsProvider);
+    unawaited(StudyStreakService.instance.recordStudyActivity());
     OcrQueueService.instance.enqueueSlide(inserted, onIndexed: refresh);
     return inserted;
   }
@@ -128,6 +132,7 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     );
     await refresh();
     ref.invalidate(subjectsProvider);
+    unawaited(StudyStreakService.instance.recordStudyActivity());
     OcrQueueService.instance.enqueueSlide(inserted, onIndexed: refresh);
     return inserted;
   }
@@ -152,6 +157,7 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     );
     _webSlides.add(inserted);
     await refresh();
+    unawaited(StudyStreakService.instance.recordStudyActivity());
     return inserted;
   }
 
@@ -250,6 +256,113 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     await refresh();
   }
 
+  /// Saves user-edited OCR text for [slide] and marks OCR status complete.
+  Future<void> updateOcrText(SlideItem slide, String ocrText) async {
+    final clean = ocrText.trim();
+    if (kIsWeb) {
+      final idx = _webSlides.indexWhere((s) => s.id == slide.id);
+      if (idx != -1) {
+        _webSlides[idx] = _webSlides[idx].copyWith(
+          ocrText: clean,
+          ocrStatus: OcrStatus.complete,
+        );
+      }
+      await refresh();
+      return;
+    }
+    if (slide.id == null) return;
+    await DbHelper.instance.updateSlideOcr(
+      slideId: slide.id!,
+      ocrText: clean,
+      status: OcrStatus.complete,
+    );
+    await refresh();
+  }
+
+  /// Runs on-device ML Kit OCR immediately on [slide] and refreshes listeners.
+  Future<({String ocrText, OcrStatus status})> runSlideOcrNow(
+    SlideItem slide,
+  ) async {
+    if (kIsWeb ||
+        slide.id == null ||
+        !OcrQueueService.instance.isSupportedPlatform) {
+      return (ocrText: slide.ocrText, status: slide.ocrStatus);
+    }
+    final result = await OcrQueueService.instance.processSlideNow(slide);
+    await refresh();
+    return result;
+  }
+
+  /// Replaces [slide]'s image bytes (e.g. after offline crop/90° rotation),
+  /// clears Flutter's image cache, deletes the superseded vault file, and
+  /// re-queues OCR indexing on native platforms.
+  Future<SlideItem> replaceSlideImageBytes(
+    SlideItem slide,
+    Uint8List bytes, {
+    String extension = 'png',
+  }) async {
+    final cleanExt = extension.replaceAll('.', '').toLowerCase();
+    final safeExt = cleanExt.isEmpty ? 'png' : cleanExt;
+
+    if (kIsWeb) {
+      final mime = switch (safeExt) {
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'webp' => 'image/webp',
+        'gif' => 'image/gif',
+        _ => 'image/png',
+      };
+      final dataUri = 'data:$mime;base64,${base64Encode(bytes)}';
+      final idx = _webSlides.indexWhere((s) => s.id == slide.id);
+      final updated = (idx != -1 ? _webSlides[idx] : slide).copyWith(
+        imageRelPath: dataUri,
+        ocrText: '',
+        ocrStatus: OcrStatus.pending,
+      );
+      if (idx != -1) {
+        _webSlides[idx] = updated;
+      }
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      await refresh();
+      return updated;
+    }
+
+    final oldRelPath = slide.imageRelPath;
+    final newRelPath = await LocalFileService.instance.saveSlideBytes(
+      subjectId: arg,
+      bytes: bytes,
+      extension: safeExt,
+    );
+    final updated = slide.copyWith(
+      imageRelPath: newRelPath,
+      ocrText: '',
+      ocrStatus: OcrStatus.pending,
+    );
+    await DbHelper.instance.updateSlide(updated);
+    if (updated.id != null) {
+      await DbHelper.instance.updateSlideOcr(
+        slideId: updated.id!,
+        ocrText: '',
+        status: OcrStatus.pending,
+      );
+    }
+    if (oldRelPath.isNotEmpty &&
+        oldRelPath != newRelPath &&
+        !oldRelPath.startsWith('demo://') &&
+        !oldRelPath.startsWith('data:') &&
+        !oldRelPath.startsWith('blob:')) {
+      await LocalFileService.instance.deleteRelativeFile(oldRelPath);
+    }
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    await refresh();
+    ref.invalidate(subjectsProvider);
+    if (updated.id != null) {
+      OcrQueueService.instance.enqueueSlide(updated, onIndexed: refresh);
+    }
+    return updated;
+  }
+
   Future<void> attachAudioMemo(SlideItem slide, String audioRelPath) async {
     if (!kIsWeb &&
         slide.audioRelPath != null &&
@@ -297,11 +410,13 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
         _webSlides[idx] = _webSlides[idx].copyWith(revisionStatus: status);
       }
       await refresh();
+      unawaited(StudyStreakService.instance.recordStudyActivity());
       return;
     }
     await DbHelper.instance.updateSlide(slide.copyWith(revisionStatus: status));
     await refresh();
     ref.invalidate(subjectsProvider);
+    unawaited(StudyStreakService.instance.recordStudyActivity());
   }
 
   Future<void> deleteSlide(SlideItem slide) async {

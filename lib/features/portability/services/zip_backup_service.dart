@@ -4,12 +4,20 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../../core/database/db_helper.dart';
 import '../../../core/permissions/permission_service.dart';
+import '../../../core/platform/platform_bridge.dart';
 import '../../../core/storage/local_file_service.dart';
+import '../../../core/study/study_streak_service.dart';
 import 'pdf_export_service.dart';
+import 'zip_stream_helper_stub.dart'
+    if (dart.library.io) 'zip_stream_helper_io.dart';
+
+enum RestoreMode { replace, merge }
 
 class DecodedBackupPackage {
   const DecodedBackupPackage({
@@ -28,6 +36,105 @@ class DecodedBackupPackage {
   int get vaultFileCount => vaultFiles.length;
 }
 
+class InspectedBackupSession {
+  const InspectedBackupSession({
+    required this.manifest,
+    required this.database,
+    required this.vaultFileCount,
+    this.stagedDirPath,
+    this.vaultFiles = const {},
+  });
+
+  final Map<String, dynamic> manifest;
+  final Map<String, List<Map<String, dynamic>>> database;
+  final int vaultFileCount;
+  final String? stagedDirPath;
+  final Map<String, Uint8List> vaultFiles;
+
+  int get subjectCount => database['subjects']?.length ?? 0;
+  int get slideCount => database['slides']?.length ?? 0;
+  int get noteCount => database['notes']?.length ?? 0;
+
+  List<String> get subjectNames => [
+        for (final row in database['subjects'] ?? const [])
+          if ((row['name'] as String?)?.trim().isNotEmpty ?? false)
+            (row['name'] as String).trim(),
+      ];
+
+  String get exportedAtLabel {
+    final raw = manifest['exportedAt'] as String?;
+    if (raw == null || raw.isEmpty) return 'Unknown date';
+    final dt = DateTime.tryParse(raw)?.toLocal();
+    if (dt == null) return raw;
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  Future<void> cleanup() async {
+    if (kIsWeb || stagedDirPath == null) return;
+    try {
+      final dir = Directory(stagedDirPath!);
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+    } catch (_) {}
+  }
+}
+
+@immutable
+class BackupMetadata {
+  const BackupMetadata({
+    required this.exportedAtIso,
+    required this.fileName,
+    required this.displayPath,
+    required this.zipBytesLength,
+    required this.assetCount,
+    this.localSharePath,
+  });
+
+  final String exportedAtIso;
+  final String fileName;
+  final String displayPath;
+  final int zipBytesLength;
+  final int assetCount;
+  final String? localSharePath;
+
+  String get formattedWhen {
+    final dt = DateTime.tryParse(exportedAtIso)?.toLocal();
+    if (dt == null) return exportedAtIso;
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'exportedAtIso': exportedAtIso,
+        'fileName': fileName,
+        'displayPath': displayPath,
+        'zipBytesLength': zipBytesLength,
+        'assetCount': assetCount,
+        'localSharePath': localSharePath,
+      };
+
+  factory BackupMetadata.fromJson(Map<String, dynamic> json) {
+    return BackupMetadata(
+      exportedAtIso: (json['exportedAtIso'] as String?) ?? '',
+      fileName: (json['fileName'] as String?) ?? 'class_snap_vault.zip',
+      displayPath: (json['displayPath'] as String?) ?? 'Downloads/ClassSnap',
+      zipBytesLength: (json['zipBytesLength'] as int?) ?? 0,
+      assetCount: (json['assetCount'] as int?) ?? 0,
+      localSharePath: json['localSharePath'] as String?,
+    );
+  }
+}
+
 /// Hardened local `.zip` Vault Backup & Restore service.
 ///
 /// Security guarantees:
@@ -38,19 +145,51 @@ class DecodedBackupPackage {
 ///   escaping `app_vault/`.
 /// - **Zip-Bomb defense:** Enforces compressed input cap, entry count cap,
 ///   per-entry cap, and running actual-decompressed byte ceiling.
-/// - **Atomic restore:** Validates everything before staging files and executing
-///   an all-or-nothing SQLite transaction.
+/// - **Atomic restore & collision-free merge:** Validates everything before
+///   staging files and executing an all-or-nothing SQLite transaction.
 class ZipBackupService {
   ZipBackupService._();
 
   static const int currentFormatVersion = 1;
-  static const int supportedSchemaVersion = 2;
+  static const int supportedSchemaVersion = 3;
 
-  static const int defaultMaxZipInputBytes = 150 * 1024 * 1024; // 150 MB
-  static const int defaultMaxJsonEntryBytes = 25 * 1024 * 1024; // 25 MB
-  static const int defaultMaxEntryBytes = 50 * 1024 * 1024; // 50 MB
-  static const int defaultMaxTotalUncompressedBytes = 250 * 1024 * 1024; // 250 MB
-  static const int defaultMaxArchiveEntries = 5000;
+  static const int defaultMaxZipInputBytes = 750 * 1024 * 1024; // 750 MB
+  static const int defaultMaxJsonEntryBytes = 64 * 1024 * 1024; // 64 MB
+  static const int defaultMaxEntryBytes = 150 * 1024 * 1024; // 150 MB
+  static const int defaultMaxTotalUncompressedBytes = 1024 * 1024 * 1024; // 1 GB
+  static const int defaultMaxArchiveEntries = 15000;
+
+  static const _metaStorageKey = 'class_snap_last_backup_meta_v1';
+  static const _storage = FlutterSecureStorage();
+  static bool _metaLoaded = false;
+
+  static final ValueNotifier<BackupMetadata?> lastBackupMetadata =
+      ValueNotifier<BackupMetadata?>(null);
+
+  static Future<void> loadLastBackupMetadata() async {
+    if (_metaLoaded) return;
+    _metaLoaded = true;
+    if (kIsWeb) return;
+    try {
+      final raw = await _storage.read(key: _metaStorageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        lastBackupMetadata.value = BackupMetadata.fromJson(decoded);
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _saveBackupMetadata(BackupMetadata meta) async {
+    lastBackupMetadata.value = meta;
+    if (kIsWeb) return;
+    try {
+      await _storage.write(
+        key: _metaStorageKey,
+        value: jsonEncode(meta.toJson()),
+      );
+    } catch (_) {}
+  }
 
   /// Normalizes and validates an archive entry path against Zip-Slip patterns.
   static String normalizeAndValidateEntryPath(
@@ -119,7 +258,6 @@ class ZipBackupService {
       throw FormatException('Malformed control char in "$fieldName".');
     }
 
-    // Safe Web camera/mic session blob URIs (e.g. blob:http://localhost:8080/<uuid>)
     if (rawPath.startsWith('blob:http://') ||
         rawPath.startsWith('blob:https://')) {
       if (rawPath.length > 512 ||
@@ -130,7 +268,6 @@ class ZipBackupService {
       return rawPath;
     }
 
-    // Safe inline Web image/audio data URIs imported via FilePicker
     if (rawPath.startsWith('data:image/') ||
         rawPath.startsWith('data:audio/')) {
       if (rawPath.length > 20 * 1024 * 1024 || rawPath.contains('..')) {
@@ -148,28 +285,20 @@ class ZipBackupService {
     return normalizeAndValidateEntryPath(rawPath);
   }
 
-  /// Builds `.zip` bytes containing `manifest.json`, `database.json`, and
-  /// `app_vault/<relPath>` assets. Never includes BYOK secrets.
-  static Uint8List buildBackupZipBytes({
-    required Map<String, dynamic> databaseMap,
-    Map<String, Uint8List> vaultFiles = const {},
+  static Map<String, dynamic> _buildManifest({
+    required Map<String, List<Map<String, dynamic>>> validatedDb,
+    required int vaultFileCount,
     DateTime? exportedAt,
+    Map<String, dynamic>? studyMeta,
   }) {
-    final validatedDb = validateDatabasePayload(databaseMap);
     final timestamp = (exportedAt ?? DateTime.now().toUtc()).toIso8601String();
-
-    final safeVaultFiles = <String, Uint8List>{};
-    for (final entry in vaultFiles.entries) {
-      final safeRel = normalizeAndValidateEntryPath(entry.key);
-      safeVaultFiles[safeRel] = entry.value;
-    }
-
-    final manifest = <String, dynamic>{
+    return <String, dynamic>{
       'app': 'Class Snap',
       'formatVersion': currentFormatVersion,
       'schemaVersion': supportedSchemaVersion,
       'exportedAt': timestamp,
       'includesByokSecrets': false,
+      if (studyMeta != null) 'studyMeta': studyMeta,
       'counts': <String, int>{
         'subjects': validatedDb['subjects']!.length,
         'timetable': validatedDb['timetable']!.length,
@@ -177,9 +306,32 @@ class ZipBackupService {
         'notes': validatedDb['notes']!.length,
         'note_chunks': validatedDb['note_chunks']!.length,
         'chat_messages': validatedDb['chat_messages']!.length,
-        'vault_files': safeVaultFiles.length,
+        'vault_files': vaultFileCount,
       },
     };
+  }
+
+  /// Builds `.zip` bytes containing `manifest.json`, `database.json`, and
+  /// `app_vault/<relPath>` assets. Never includes BYOK secrets.
+  static Uint8List buildBackupZipBytes({
+    required Map<String, dynamic> databaseMap,
+    Map<String, Uint8List> vaultFiles = const {},
+    DateTime? exportedAt,
+    Map<String, dynamic>? studyMeta,
+  }) {
+    final validatedDb = validateDatabasePayload(databaseMap);
+    final safeVaultFiles = <String, Uint8List>{};
+    for (final entry in vaultFiles.entries) {
+      final safeRel = normalizeAndValidateEntryPath(entry.key);
+      safeVaultFiles[safeRel] = entry.value;
+    }
+
+    final manifest = _buildManifest(
+      validatedDb: validatedDb,
+      vaultFileCount: safeVaultFiles.length,
+      exportedAt: exportedAt,
+      studyMeta: studyMeta,
+    );
 
     final archive = Archive();
     archive.addFile(
@@ -281,7 +433,7 @@ class ZipBackupService {
         if (decompressed.length > maxJsonEntryBytes) {
           throw const FormatException('manifest.json exceeds JSON size limit.');
         }
-        manifest = _validateManifestJson(utf8.decode(decompressed));
+        manifest = validateManifestJson(utf8.decode(decompressed));
       } else if (normalizedPath == 'database.json') {
         if (decompressed.length > maxJsonEntryBytes) {
           throw const FormatException('database.json exceeds JSON size limit.');
@@ -321,7 +473,7 @@ class ZipBackupService {
     );
   }
 
-  static Map<String, dynamic> _validateManifestJson(String rawJson) {
+  static Map<String, dynamic> validateManifestJson(String rawJson) {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('manifest.json must be a JSON object.');
@@ -408,6 +560,7 @@ class ZipBackupService {
         'color_hex': reqStr(row, 'color_hex', allowEmpty: false),
         'icon_key': optStr(row, 'icon_key') ?? 'book',
         'created_at': reqInt(row, 'created_at'),
+        'exam_date': optInt(row, 'exam_date'),
       });
     }
 
@@ -538,17 +691,25 @@ class ZipBackupService {
     };
   }
 
-  /// Collects local SQLite tables + `app_vault/` files (native) or preview map
-  /// (Web) and saves a portable `.zip` archive via FilePicker.
-  static Future<({Uri? savedUri, int zipBytesLength, int assetCount})>
-      exportVaultZip({
+  /// Collects SQLite tables + `app_vault/` files (streamed directly to disk on
+  /// native Android/iOS) and saves straight into `Downloads/ClassSnap/*.zip` on
+  /// Android, `ClassSnapBackups/` in Files on iOS, or Save dialog on Desktop/Web.
+  static Future<BackupMetadata?> exportVaultZip({
     Future<Map<String, dynamic>> Function()? webDatabaseBuilder,
   }) async {
-    final Map<String, dynamic> dbMap;
-    final vaultFiles = <String, Uint8List>{};
+    await StudyStreakService.instance.loadIfNeeded();
+    final studyMeta = StudyStreakService.instance.state.value.toJson();
+    final now = DateTime.now();
+    final stamp =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+    final fileName = PdfExportService.sanitizeFileName(
+      'class_snap_vault_$stamp',
+      extension: 'zip',
+    );
+    final exportedAtIso = now.toUtc().toIso8601String();
 
     if (kIsWeb) {
-      dbMap = webDatabaseBuilder != null
+      final dbMap = webDatabaseBuilder != null
           ? await webDatabaseBuilder()
           : const <String, dynamic>{
               'subjects': [],
@@ -558,93 +719,228 @@ class ZipBackupService {
               'note_chunks': [],
               'chat_messages': [],
             };
-    } else {
-      dbMap = await DbHelper.instance.exportFullBackupMap();
-      final vaultDir = await LocalFileService.instance.vaultDirectory;
-      final vaultRoot = p.canonicalize(vaultDir.path);
-      if (await vaultDir.exists()) {
-        await for (final entity
-            in vaultDir.list(recursive: true, followLinks: false)) {
-          if (entity is! File) continue;
-          final canonical = p.canonicalize(entity.path);
-          if (!p.isWithin(vaultRoot, canonical)) continue;
-          final relNative = p.relative(canonical, from: vaultRoot);
-          final relPosix = p.posix.joinAll(p.split(relNative));
-          final safeRel = normalizeAndValidateEntryPath(relPosix);
-          vaultFiles[safeRel] = await entity.readAsBytes();
-        }
+      final zipBytes = buildBackupZipBytes(
+        databaseMap: dbMap,
+        exportedAt: now.toUtc(),
+        studyMeta: studyMeta,
+      );
+      final savedUri = await PdfExportService.saveExportBytes(
+        bytes: zipBytes,
+        fileName: fileName,
+        mimeType: 'application/zip',
+        dialogTitle: 'Save Offline Vault Backup (.zip)',
+      );
+      if (savedUri == null) return null;
+      final meta = BackupMetadata(
+        exportedAtIso: exportedAtIso,
+        fileName: fileName,
+        displayPath: fileName,
+        zipBytesLength: zipBytes.length,
+        assetCount: 0,
+      );
+      await _saveBackupMetadata(meta);
+      return meta;
+    }
+
+    // Native streamed ZIP creation (zero giant in-memory vault buffer)
+    final dbMap = await DbHelper.instance.exportFullBackupMap();
+    final validatedDb = validateDatabasePayload(dbMap);
+    final vaultDir = await LocalFileService.instance.vaultDirectory;
+
+    var fileCount = 0;
+    if (await vaultDir.exists()) {
+      await for (final entity
+          in vaultDir.list(recursive: true, followLinks: false)) {
+        if (entity is File) fileCount++;
       }
     }
 
-    final zipBytes = buildBackupZipBytes(
-      databaseMap: dbMap,
-      vaultFiles: vaultFiles,
-    );
-    final now = DateTime.now();
-    final stamp =
-        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
-    final fileName = PdfExportService.sanitizeFileName(
-      'class_snap_vault_$stamp',
-      extension: 'zip',
+    final manifest = _buildManifest(
+      validatedDb: validatedDb,
+      vaultFileCount: fileCount,
+      exportedAt: now.toUtc(),
+      studyMeta: studyMeta,
     );
 
+    final tempDir = await getTemporaryDirectory();
+    final exportsCacheDir = Directory(p.join(tempDir.path, 'exports'));
+    if (await exportsCacheDir.exists()) {
+      await for (final old in exportsCacheDir.list(followLinks: false)) {
+        if (old is File && old.path.endsWith('.zip')) {
+          try {
+            await old.delete();
+          } catch (_) {}
+        }
+      }
+    } else {
+      await exportsCacheDir.create(recursive: true);
+    }
+
+    final tempZipPath = p.join(exportsCacheDir.path, fileName);
+    final streamed = await streamVaultBackupToTempFile(
+      vaultDirPath: vaultDir.path,
+      outputZipPath: tempZipPath,
+      manifestJson: jsonEncode(manifest),
+      databaseJson: jsonEncode(validatedDb),
+      normalizeEntryPath: (raw) => normalizeAndValidateEntryPath(raw),
+    );
+
+    if (Platform.isAndroid) {
+      final saved = await PlatformBridge.saveFileToDownloads(
+        sourcePath: streamed.zipPath,
+        fileName: fileName,
+        mimeType: 'application/zip',
+        subFolder: 'ClassSnap',
+      );
+      if (saved == null) {
+        final fallbackBytes = await File(streamed.zipPath).readAsBytes();
+        final uri = await PdfExportService.saveExportBytes(
+          bytes: fallbackBytes,
+          fileName: fileName,
+          mimeType: 'application/zip',
+          dialogTitle: 'Save Offline Vault Backup (.zip)',
+        );
+        if (uri == null) return null;
+      }
+      final meta = BackupMetadata(
+        exportedAtIso: exportedAtIso,
+        fileName: fileName,
+        displayPath: saved?.displayPath ?? fileName,
+        zipBytesLength: streamed.zipBytesLength,
+        assetCount: streamed.assetCount,
+        localSharePath: streamed.zipPath,
+      );
+      await _saveBackupMetadata(meta);
+      return meta;
+    }
+
+    if (Platform.isIOS) {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final backupDir = Directory(p.join(docsDir.path, 'ClassSnapBackups'));
+      if (!await backupDir.exists()) {
+        await backupDir.create(recursive: true);
+      }
+      final destPath = p.join(backupDir.path, fileName);
+      await File(streamed.zipPath).copy(destPath);
+      final meta = BackupMetadata(
+        exportedAtIso: exportedAtIso,
+        fileName: fileName,
+        displayPath: 'Files/Class Snap/ClassSnapBackups/$fileName',
+        zipBytesLength: streamed.zipBytesLength,
+        assetCount: streamed.assetCount,
+        localSharePath: destPath,
+      );
+      await _saveBackupMetadata(meta);
+      return meta;
+    }
+
+    // Desktop fallback
+    final bytes = await File(streamed.zipPath).readAsBytes();
     final savedUri = await PdfExportService.saveExportBytes(
-      bytes: zipBytes,
+      bytes: bytes,
       fileName: fileName,
       mimeType: 'application/zip',
       dialogTitle: 'Save Offline Vault Backup (.zip)',
     );
-
-    return (
-      savedUri: savedUri,
-      zipBytesLength: zipBytes.length,
-      assetCount: vaultFiles.length,
+    if (savedUri == null) return null;
+    final meta = BackupMetadata(
+      exportedAtIso: exportedAtIso,
+      fileName: fileName,
+      displayPath: savedUri.toFilePath(),
+      zipBytesLength: streamed.zipBytesLength,
+      assetCount: streamed.assetCount,
+      localSharePath: streamed.zipPath,
     );
+    await _saveBackupMetadata(meta);
+    return meta;
   }
 
-  /// Opens `.zip` picker, validates against Zip-Slip / Zip-Bomb / schema rules,
-  /// and atomically restores local SQLite + `app_vault/` on native platforms.
-  static Future<DecodedBackupPackage?> pickAndRestoreVaultZip({
-    Future<void> Function(DecodedBackupPackage pkg)? onWebPreviewRestore,
-  }) async {
+  /// Phase 1 of Restore: Picks `.zip`, runs Zip-Slip / Zip-Bomb / schema
+  /// validation, and returns an [InspectedBackupSession] for user preview.
+  static Future<InspectedBackupSession?> pickAndInspectBackupZip() async {
     await PermissionService.instance.ensureStoragePermission();
-    final files = await FilePicker.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['zip'],
     );
-    if (files.isEmpty) return null;
-
-    final picked = files.first;
-    final zipBytes = (!kIsWeb && picked.path != null)
-        ? await File(picked.path!).readAsBytes()
-        : await picked.readAsBytes();
-    final package = decodeAndValidateBackupZip(zipBytes);
-
-    if (kIsWeb) {
-      if (onWebPreviewRestore != null) {
-        await onWebPreviewRestore(package);
-      }
-      return package;
+    if (picked == null) return null;
+    if (!kIsWeb && picked.path != null && picked.path!.isNotEmpty) {
+      final vaultDir = await LocalFileService.instance.vaultDirectory;
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final stagePath = p.join(vaultDir.parent.path, 'app_vault_stage_$stamp');
+      final staged = await inspectAndStageZipFromDisk(
+        zipPath: picked.path!,
+        stageDirPath: stagePath,
+        maxZipInputBytes: defaultMaxZipInputBytes,
+        maxJsonEntryBytes: defaultMaxJsonEntryBytes,
+        maxEntryBytes: defaultMaxEntryBytes,
+        maxTotalUncompressedBytes: defaultMaxTotalUncompressedBytes,
+        maxArchiveEntries: defaultMaxArchiveEntries,
+        normalizeEntryPath: normalizeAndValidateEntryPath,
+        validateManifestJson: validateManifestJson,
+        validateDatabasePayload: validateDatabasePayload,
+      );
+      return InspectedBackupSession(
+        manifest: staged.manifest,
+        database: staged.database,
+        vaultFileCount: staged.vaultFileCount,
+        stagedDirPath: staged.stagedDirPath,
+      );
     }
 
-    await _restoreNativeVaultAtomically(package);
-    return package;
+    final zipBytes = await picked.readAsBytes();
+    final pkg = decodeAndValidateBackupZip(zipBytes);
+    return InspectedBackupSession(
+      manifest: pkg.manifest,
+      database: pkg.database,
+      vaultFileCount: pkg.vaultFileCount,
+      vaultFiles: pkg.vaultFiles,
+    );
   }
 
-  static Future<void> _restoreNativeVaultAtomically(
-    DecodedBackupPackage package,
-  ) async {
-    final vaultDir = await LocalFileService.instance.vaultDirectory;
-    final parentDir = vaultDir.parent;
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    final stageDir = Directory(p.join(parentDir.path, 'app_vault_stage_$stamp'));
-    final oldDir = Directory(p.join(parentDir.path, 'app_vault_old_$stamp'));
-
-    await stageDir.create(recursive: true);
-    final stageRoot = p.canonicalize(stageDir.path);
-
+  /// Phase 2 of Restore: Applies a validated [InspectedBackupSession] using
+  /// either [RestoreMode.replace] (atomic wipe-and-swap) or [RestoreMode.merge]
+  /// (collision-safe ID/asset remap into current vault).
+  static Future<({int subjects, int slides, int notes, int files})>
+      applyInspectedBackup(
+    InspectedBackupSession session, {
+    required RestoreMode mode,
+    Future<void> Function(DecodedBackupPackage pkg, RestoreMode mode)?
+        onWebRestore,
+  }) async {
     try {
-      for (final entry in package.vaultFiles.entries) {
+      if (kIsWeb) {
+        final pkg = DecodedBackupPackage(
+          manifest: session.manifest,
+          database: session.database,
+          vaultFiles: session.vaultFiles,
+        );
+        if (onWebRestore != null) {
+          await onWebRestore(pkg, mode);
+        }
+        await _restoreStudyMeta(session.manifest, mode: mode);
+        return (
+          subjects: session.subjectCount,
+          slides: session.slideCount,
+          notes: session.noteCount,
+          files: session.vaultFileCount,
+        );
+      }
+
+      if (session.stagedDirPath != null) {
+        final res = await _applyStagedNativeDir(session, mode: mode);
+        await _restoreStudyMeta(session.manifest, mode: mode);
+        return res;
+      }
+
+      // Memory-backed fallback on native (when FilePicker returns bytes only)
+      final vaultDir = await LocalFileService.instance.vaultDirectory;
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final stageDir =
+          Directory(p.join(vaultDir.parent.path, 'app_vault_stage_$stamp'));
+      await stageDir.create(recursive: true);
+      final stageRoot = p.canonicalize(stageDir.path);
+      for (final entry in session.vaultFiles.entries) {
         final targetPath = p.joinAll([stageRoot, ...p.posix.split(entry.key)]);
         final canonicalTarget = p.canonicalize(targetPath);
         if (!p.isWithin(stageRoot, canonicalTarget)) {
@@ -656,17 +952,56 @@ class ZipBackupService {
         await outFile.parent.create(recursive: true);
         await outFile.writeAsBytes(entry.value, flush: true);
       }
+      final materialized = InspectedBackupSession(
+        manifest: session.manifest,
+        database: session.database,
+        vaultFileCount: session.vaultFileCount,
+        stagedDirPath: stageRoot,
+      );
+      final res = await _applyStagedNativeDir(materialized, mode: mode);
+      await _restoreStudyMeta(session.manifest, mode: mode);
+      return res;
+    } finally {
+      await session.cleanup();
+    }
+  }
 
-      // Atomic SQLite replacement happens before promoting staged media.
-      await DbHelper.instance.restoreFullBackupMap(package.database);
+  static Future<void> _restoreStudyMeta(
+    Map<String, dynamic> manifest, {
+    required RestoreMode mode,
+  }) async {
+    final rawMeta = manifest['studyMeta'];
+    if (rawMeta is Map) {
+      await StudyStreakService.instance.restoreFromBackup(
+        Map<String, dynamic>.from(rawMeta),
+        merge: mode == RestoreMode.merge,
+      );
+    }
+  }
+
+  static Future<({int subjects, int slides, int notes, int files})>
+      _applyStagedNativeDir(
+    InspectedBackupSession session, {
+    required RestoreMode mode,
+  }) async {
+    final vaultDir = await LocalFileService.instance.vaultDirectory;
+    final vaultRoot = p.canonicalize(vaultDir.path);
+    final stageDir = Directory(session.stagedDirPath!);
+    final stageRoot = p.canonicalize(stageDir.path);
+
+    if (mode == RestoreMode.replace) {
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final oldDir =
+          Directory(p.join(vaultDir.parent.path, 'app_vault_old_$stamp'));
+
+      await DbHelper.instance.restoreFullBackupMap(session.database);
 
       if (await vaultDir.exists()) {
         await vaultDir.rename(oldDir.path);
       }
       try {
         await stageDir.rename(vaultDir.path);
-      } catch (renameErr) {
-        // Attempt rollback of original vault directory on filesystem failure.
+      } catch (_) {
         if (await oldDir.exists() && !await vaultDir.exists()) {
           await oldDir.rename(vaultDir.path);
         }
@@ -676,12 +1011,80 @@ class ZipBackupService {
       if (await oldDir.exists()) {
         await oldDir.delete(recursive: true);
       }
-    } finally {
-      if (await stageDir.exists()) {
-        try {
-          await stageDir.delete(recursive: true);
-        } catch (_) {}
+      return (
+        subjects: session.subjectCount,
+        slides: session.slideCount,
+        notes: session.noteCount,
+        files: session.vaultFileCount,
+      );
+    }
+
+    // RestoreMode.merge
+    final existingRelPaths = <String>{};
+    if (await vaultDir.exists()) {
+      await for (final entity
+          in vaultDir.list(recursive: true, followLinks: false)) {
+        if (entity is! File) continue;
+        final canonical = p.canonicalize(entity.path);
+        if (!p.isWithin(vaultRoot, canonical)) continue;
+        final relNative = p.relative(canonical, from: vaultRoot);
+        existingRelPaths.add(p.posix.joinAll(p.split(relNative)));
       }
     }
+
+    final merged = await DbHelper.instance.mergeBackupMap(
+      session.database,
+      existingVaultRelPaths: existingRelPaths,
+    );
+
+    var copiedFiles = 0;
+    for (final copyJob in merged.filesToCopy) {
+      final safeSrc = normalizeAndValidateEntryPath(copyJob.srcRelPath);
+      final safeDest = normalizeAndValidateEntryPath(copyJob.destRelPath);
+      final srcPath =
+          p.canonicalize(p.joinAll([stageRoot, ...p.posix.split(safeSrc)]));
+      final destPath =
+          p.canonicalize(p.joinAll([vaultRoot, ...p.posix.split(safeDest)]));
+
+      if (!p.isWithin(stageRoot, srcPath) ||
+          !p.isWithin(vaultRoot, destPath)) {
+        throw const FormatException('Merge file path escaped sandbox boundary.');
+      }
+      final srcFile = File(srcPath);
+      if (!await srcFile.exists()) continue;
+      final destFile = File(destPath);
+      if (!await destFile.parent.exists()) {
+        await destFile.parent.create(recursive: true);
+      }
+      await srcFile.copy(destFile.path);
+      copiedFiles++;
+    }
+
+    return (
+      subjects: merged.subjectsAdded,
+      slides: merged.slidesAdded,
+      notes: merged.notesAdded,
+      files: copiedFiles,
+    );
+  }
+
+  /// Legacy 1-call convenience wrapper preserved for compatibility.
+  static Future<DecodedBackupPackage?> pickAndRestoreVaultZip({
+    Future<void> Function(DecodedBackupPackage pkg)? onWebPreviewRestore,
+  }) async {
+    final session = await pickAndInspectBackupZip();
+    if (session == null) return null;
+    await applyInspectedBackup(
+      session,
+      mode: RestoreMode.replace,
+      onWebRestore: onWebPreviewRestore != null
+          ? (pkg, _) => onWebPreviewRestore(pkg)
+          : null,
+    );
+    return DecodedBackupPackage(
+      manifest: session.manifest,
+      database: session.database,
+      vaultFiles: session.vaultFiles,
+    );
   }
 }

@@ -205,17 +205,86 @@ class _BentoSubjectCardState extends State<BentoSubjectCard> {
                                     ),
                               ),
                               const SizedBox(height: 5),
-                              Text(
-                                '${widget.subject.slideCount} ${widget.subject.slideCount == 1 ? 'slide' : 'slides'}',
-                                style: AppTypography.tabular(
-                                  Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(
-                                        color: textMuted,
-                                        fontSize: 12.5,
-                                      ),
-                                ),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    '${widget.subject.slideCount} ${widget.subject.slideCount == 1 ? 'slide' : 'slides'}',
+                                    style: AppTypography.tabular(
+                                      Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            color: textMuted,
+                                            fontSize: 12.5,
+                                          ),
+                                    ),
+                                  ),
+                                  if (widget.subject.examCountdownLabel()
+                                      case final examLabel?)
+                                    Builder(
+                                      builder: (context) {
+                                        final days =
+                                            widget.subject.daysUntilExam();
+                                        final badgeColor = days != null &&
+                                                days < 0
+                                            ? textMuted
+                                            : (days != null && days <= 3
+                                                ? AppColors.coral
+                                                : (days != null && days <= 7
+                                                    ? (isDark
+                                                        ? const Color(
+                                                            0xFFFBBF24,
+                                                          )
+                                                        : const Color(
+                                                            0xFFD97706,
+                                                          ))
+                                                    : accent));
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: badgeColor.withValues(
+                                              alpha: 0.14,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              AppTheme.pillRadius,
+                                            ),
+                                            border: Border.all(
+                                              color: badgeColor.withValues(
+                                                alpha: 0.45,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.event_rounded,
+                                                size: 10.5,
+                                                color: badgeColor,
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Text(
+                                                examLabel,
+                                                style: AppTypography.tabular(
+                                                  TextStyle(
+                                                    color: badgeColor,
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                ],
                               ),
                             ],
                           ),

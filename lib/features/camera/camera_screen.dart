@@ -13,6 +13,7 @@ import '../../core/database/models/slide_item.dart';
 import '../../core/database/models/subject.dart';
 import '../../core/media/voice_audio_service.dart';
 import '../../core/permissions/permission_service.dart';
+import '../../core/storage/local_file_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
@@ -21,6 +22,7 @@ import '../../core/widgets/vault_slide_image.dart';
 import '../dashboard/providers/subjects_provider.dart';
 import '../dashboard/widgets/subject_picker_sheet.dart';
 import '../folder_detail/providers/slides_provider.dart';
+import '../slide_viewer/widgets/slide_image_editor_sheet.dart';
 import '../timetable/providers/timetable_provider.dart';
 
 /// Screen 2: Minimalist Photo-Only Direct-Capture Camera Overlay.
@@ -472,6 +474,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
     );
     if (!mounted || details == null) return;
 
+    var workingSlide = savedSlide;
     if (details.topicLabel.isNotEmpty ||
         details.noteText.isNotEmpty ||
         savedSlide.topicLabel.isNotEmpty ||
@@ -483,18 +486,38 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
             topicLabel: details.topicLabel,
             noteText: details.noteText,
           );
+      workingSlide = savedSlide.copyWith(
+        topicLabel: details.topicLabel,
+        noteText: details.noteText,
+      );
       if (mounted) {
         setState(() {
-          _lastSnappedSlide = savedSlide.copyWith(
-            topicLabel: details.topicLabel,
-            noteText: details.noteText,
+          _lastSnappedSlide = workingSlide;
+        });
+      }
+    }
+
+    if (details.editedBytes != null) {
+      final replaced = await ref
+          .read(slidesBySubjectProvider(savedSlide.subjectId).notifier)
+          .replaceSlideImageBytes(
+            workingSlide,
+            details.editedBytes!,
+            extension: 'png',
           );
+      if (mounted) {
+        setState(() {
+          _lastSnappedSlide = replaced;
+          _lastSnappedWebUrl = kIsWeb ? replaced.imageRelPath : null;
         });
       }
     }
   }
 
-  Future<void> _promptChooseFolderAndSaveFrames(List<XFile> frames) async {
+  Future<void> _promptChooseFolderAndSaveFrames(
+    List<XFile> frames, {
+    bool deleteOnDiscard = true,
+  }) async {
     if (!mounted || frames.isEmpty) return;
     final last = frames.last;
     final subjects = ref.read(subjectsProvider).valueOrNull ?? const [];
@@ -512,8 +535,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
 
     if (!mounted) return;
     if (details == null || details.subjectId == null) {
-      // User discarded the unsaved capture from Home — clean up temp files.
-      if (!kIsWeb) {
+      // User discarded the unsaved capture from Home — clean up camera temp files.
+      if (deleteOnDiscard && !kIsWeb) {
         for (final frame in frames) {
           try {
             final f = File(frame.path);
@@ -527,13 +550,31 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
     final chosenId = details.subjectId!;
     ref.read(selectedSubjectIdProvider.notifier).state = chosenId;
     try {
-      for (final frame in frames) {
-        await _persistXFileToSubject(
-          frame,
-          chosenId,
-          topicLabel: details.topicLabel,
-          noteText: details.noteText,
-        );
+      if (frames.length == 1 && details.editedBytes != null) {
+        final slide = await ref
+            .read(slidesBySubjectProvider(chosenId).notifier)
+            .addImportedImageBytes(
+              details.editedBytes!,
+              fileName: 'capture_edited.png',
+              topicLabel: details.topicLabel,
+              noteText: details.noteText,
+            );
+        if (mounted) {
+          setState(() {
+            _lastSnappedWebUrl = kIsWeb ? slide.imageRelPath : null;
+            _lastSnappedSlide = slide;
+            _sessionSnapCount += 1;
+          });
+        }
+      } else {
+        for (final frame in frames) {
+          await _persistXFileToSubject(
+            frame,
+            chosenId,
+            topicLabel: details.topicLabel,
+            noteText: details.noteText,
+          );
+        }
       }
       if (!mounted) return;
       final chosenName = ref
@@ -567,69 +608,135 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
       await PermissionService.instance.ensureStoragePermission();
       final files = await FilePicker.pickFiles(type: FileType.image);
       if (files.isEmpty || !mounted) return;
-      final picked = files.first;
       HapticFeedback.mediumImpact();
 
       final lockedId = _sessionSubjectId;
       if (lockedId != null) {
-        SlideItem slide;
-        if (!kIsWeb && picked.path != null) {
-          final photoFile = File(picked.path!);
-          slide = await ref
-              .read(slidesBySubjectProvider(lockedId).notifier)
-              .addCapturedSlide(photoFile);
-          if (!mounted) return;
-          setState(() {
-            _lastSnappedFile = photoFile;
-            _lastSnappedSlide = slide;
-            _sessionSnapCount += 1;
-          });
-        } else {
-          final bytes = await picked.readAsBytes();
-          slide = await ref
-              .read(slidesBySubjectProvider(lockedId).notifier)
-              .addImportedImageBytes(bytes, fileName: picked.name);
-          if (!mounted) return;
-          setState(() {
-            _lastSnappedWebUrl = kIsWeb ? slide.imageRelPath : null;
-            _lastSnappedSlide = slide;
-            _sessionSnapCount += 1;
-          });
+        final notifier = ref.read(slidesBySubjectProvider(lockedId).notifier);
+        if (files.length == 1) {
+          final picked = files.single;
+          SlideItem slide;
+          if (!kIsWeb && picked.path != null) {
+            final photoFile = File(picked.path!);
+            slide = await notifier.addCapturedSlide(photoFile);
+            if (!mounted) return;
+            setState(() {
+              _lastSnappedFile = photoFile;
+              _lastSnappedSlide = slide;
+              _sessionSnapCount += 1;
+            });
+          } else {
+            final bytes = await picked.readAsBytes();
+            slide = await notifier.addImportedImageBytes(
+              bytes,
+              fileName: picked.name,
+            );
+            if (!mounted) return;
+            setState(() {
+              _lastSnappedWebUrl = kIsWeb ? slide.imageRelPath : null;
+              _lastSnappedSlide = slide;
+              _sessionSnapCount += 1;
+            });
+          }
+          await _promptAddDetailsForSavedSlide(slide);
+          return;
         }
-        await _promptAddDetailsForSavedSlide(slide);
+
+        SlideItem? lastSlide;
+        File? lastFile;
+        String? lastWebUrl;
+        for (final picked in files) {
+          if (!kIsWeb && picked.path != null) {
+            final photoFile = File(picked.path!);
+            lastSlide = await notifier.addCapturedSlide(photoFile);
+            lastFile = photoFile;
+          } else {
+            final bytes = await picked.readAsBytes();
+            lastSlide = await notifier.addImportedImageBytes(
+              bytes,
+              fileName: picked.name,
+            );
+            if (kIsWeb) lastWebUrl = lastSlide.imageRelPath;
+          }
+        }
+        if (!mounted) return;
+        setState(() {
+          if (lastFile != null) _lastSnappedFile = lastFile;
+          if (lastWebUrl != null) _lastSnappedWebUrl = lastWebUrl;
+          if (lastSlide != null) _lastSnappedSlide = lastSlide;
+          _sessionSnapCount += files.length;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Imported ${files.length} slides to vault.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
         return;
       }
 
-      // Launched from Home screen: ask where to store imported photo + topic/note.
-      if (!kIsWeb && picked.path != null) {
-        await _promptChooseFolderAndSaveFrames([XFile(picked.path!)]);
+      // Launched from Home screen: ask where to store imported photo(s) + topic/note.
+      if (!kIsWeb && files.every((f) => f.path != null)) {
+        await _promptChooseFolderAndSaveFrames(
+          [for (final f in files) XFile(f.path!)],
+          deleteOnDiscard: false,
+        );
       } else {
-        final bytes = await picked.readAsBytes();
-        if (!mounted) return;
+        final importedItems = <({Uint8List bytes, String name})>[];
+        for (final f in files) {
+          importedItems.add((bytes: await f.readAsBytes(), name: f.name));
+        }
+        if (!mounted || importedItems.isEmpty) return;
         final subjects = ref.read(subjectsProvider).valueOrNull ?? const [];
         final details = await CaptureDetailsSheet.show(
           context,
-          previewBytes: bytes,
-          photoCount: 1,
+          previewBytes: importedItems.last.bytes,
+          photoCount: importedItems.length,
           lockSubject: false,
           initialSubjectId:
               subjects.length == 1 ? subjects.single.id : _sessionSubjectId,
         );
         if (!mounted || details == null || details.subjectId == null) return;
-        final slide = await ref
-            .read(slidesBySubjectProvider(details.subjectId!).notifier)
-            .addImportedImageBytes(
-              bytes,
-              fileName: picked.name,
+        final chosenId = details.subjectId!;
+        ref.read(selectedSubjectIdProvider.notifier).state = chosenId;
+        final notifier = ref.read(slidesBySubjectProvider(chosenId).notifier);
+
+        SlideItem? lastSlide;
+        if (importedItems.length == 1 && details.editedBytes != null) {
+          final base = importedItems.single.name
+              .replaceAll(RegExp(r'\.[^.]+$'), '');
+          lastSlide = await notifier.addImportedImageBytes(
+            details.editedBytes!,
+            fileName: '${base.isEmpty ? 'slide' : base}_edited.png',
+            topicLabel: details.topicLabel,
+            noteText: details.noteText,
+          );
+        } else {
+          for (final item in importedItems) {
+            lastSlide = await notifier.addImportedImageBytes(
+              item.bytes,
+              fileName: item.name,
               topicLabel: details.topicLabel,
               noteText: details.noteText,
             );
+          }
+        }
         if (!mounted) return;
         setState(() {
-          _lastSnappedWebUrl = kIsWeb ? slide.imageRelPath : null;
-          _lastSnappedSlide = slide;
-          _sessionSnapCount += 1;
+          if (kIsWeb && lastSlide != null) {
+            _lastSnappedWebUrl = lastSlide.imageRelPath;
+          }
+          if (lastSlide != null) _lastSnappedSlide = lastSlide;
+          _sessionSnapCount += importedItems.length;
         });
+        if (importedItems.length > 1) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Imported ${importedItems.length} slides.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -1672,11 +1779,13 @@ class CaptureDetailsResult {
     this.subjectId,
     this.topicLabel = '',
     this.noteText = '',
+    this.editedBytes,
   });
 
   final int? subjectId;
   final String topicLabel;
   final String noteText;
+  final Uint8List? editedBytes;
 }
 
 /// Post-capture modal sheet to pick the target Subject Folder (when launched
@@ -1755,6 +1864,8 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
   late final TextEditingController _noteCtrl;
   int? _selectedSubjectId;
   String? _folderError;
+  Uint8List? _editedBytes;
+  bool _openingEditor = false;
 
   @override
   void initState() {
@@ -1772,10 +1883,11 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
   }
 
   Widget _buildPreviewThumb(Color borderColor) {
+    final memoryBytes = _editedBytes ?? widget.previewBytes;
     Widget child;
-    if (widget.previewBytes != null) {
+    if (memoryBytes != null) {
       child = Image.memory(
-        widget.previewBytes!,
+        memoryBytes,
         width: 58,
         height: 58,
         fit: BoxFit.cover,
@@ -1831,6 +1943,64 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
     }
   }
 
+  Future<Uint8List?> _resolvePreviewBytes() async {
+    if (_editedBytes != null) return _editedBytes;
+    if (widget.previewBytes != null) return widget.previewBytes;
+    if (!kIsWeb && widget.previewFile != null) {
+      try {
+        if (await widget.previewFile!.exists()) {
+          return await widget.previewFile!.readAsBytes();
+        }
+      } catch (_) {}
+    }
+    final rel = widget.previewRelPath;
+    if (rel != null && rel.isNotEmpty) {
+      if (rel.startsWith('data:image/')) {
+        try {
+          return Uri.tryParse(rel)?.data?.contentAsBytes();
+        } catch (_) {}
+      } else if (!kIsWeb &&
+          !rel.startsWith('demo://') &&
+          !rel.startsWith('blob:')) {
+        try {
+          final file = await LocalFileService.instance.resolveRelativeFile(rel);
+          if (await file.exists()) return await file.readAsBytes();
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  Future<void> _openCropRotateEditor() async {
+    if (_openingEditor || widget.photoCount > 1) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _openingEditor = true);
+    HapticFeedback.selectionClick();
+    try {
+      final bytes = await _resolvePreviewBytes();
+      if (!mounted) return;
+      if (bytes == null) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Preview image is not editable on this platform.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      final edited = await SlideImageEditorSheet.show(
+        context,
+        sourceBytes: bytes,
+        title: 'Crop & Rotate Slide',
+      );
+      if (edited != null && mounted) {
+        setState(() => _editedBytes = edited);
+      }
+    } finally {
+      if (mounted) setState(() => _openingEditor = false);
+    }
+  }
+
   void _submit() {
     if (!widget.lockSubject && _selectedSubjectId == null) {
       setState(() {
@@ -1844,6 +2014,7 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
         subjectId: _selectedSubjectId ?? widget.initialSubjectId,
         topicLabel: _topicCtrl.text.trim(),
         noteText: _noteCtrl.text.trim(),
+        editedBytes: _editedBytes,
       ),
     );
   }
@@ -1908,6 +2079,23 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
                     ],
                   ),
                 ),
+                if (widget.photoCount == 1)
+                  IconButton(
+                    tooltip: 'Crop & Rotate',
+                    onPressed: _openingEditor ? null : _openCropRotateEditor,
+                    icon: _openingEditor
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            Icons.crop_rotate_rounded,
+                            color: _editedBytes != null
+                                ? AppColors.cyan
+                                : AppColors.indigo,
+                          ),
+                  ),
               ],
             ),
             if (!widget.lockSubject) ...[

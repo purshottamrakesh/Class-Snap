@@ -48,6 +48,7 @@ class SubjectPickerSheet extends ConsumerStatefulWidget {
 class _SubjectPickerSheetState extends ConsumerState<SubjectPickerSheet> {
   final _nameController = TextEditingController();
   int _selectedColorIdx = 0;
+  DateTime? _examDate;
   bool _creating = false;
   String? _createError;
 
@@ -71,11 +72,15 @@ class _SubjectPickerSheetState extends ConsumerState<SubjectPickerSheet> {
       final created = await ref.read(subjectsProvider.notifier).createSubject(
             name: name,
             colorHex: AppColors.subjectPaletteHex[_selectedColorIdx],
+            examDateMs: _examDate?.millisecondsSinceEpoch,
           );
 
       if (!mounted) return;
       _nameController.clear();
-      setState(() => _creating = false);
+      setState(() {
+        _creating = false;
+        _examDate = null;
+      });
 
       if (widget.onSubjectSelected != null) {
         widget.onSubjectSelected!(created);
@@ -377,8 +382,116 @@ class _SubjectPickerSheetState extends ConsumerState<SubjectPickerSheet> {
               );
             }),
           ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                onTap: () async {
+                  HapticFeedback.selectionClick();
+                  final now = DateTime.now();
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate:
+                        _examDate ?? now.add(const Duration(days: 14)),
+                    firstDate: DateTime(now.year, now.month, now.day),
+                    lastDate: now.add(const Duration(days: 730)),
+                    helpText: 'Optional Exam Date',
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _examDate = picked);
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _examDate != null
+                        ? AppColors.indigo.withValues(alpha: 0.14)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                    border: Border.all(
+                      color: _examDate != null
+                          ? AppColors.indigo.withValues(alpha: 0.55)
+                          : (Theme.of(context).brightness == Brightness.dark
+                              ? AppColors.darkBorder
+                              : AppColors.lightBorder),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.event_available_rounded,
+                        size: 15,
+                        color: _examDate != null
+                            ? AppColors.indigo
+                            : Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.color ??
+                                AppColors.darkTextMuted,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _examDate == null
+                            ? 'Optional: Set Exam Date'
+                            : 'Exam: ${_formatShortDate(_examDate!)}',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: _examDate != null
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: _examDate != null ? AppColors.indigo : primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_examDate != null)
+                IconButton(
+                  tooltip: 'Clear exam date',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
+                  onPressed: () => setState(() => _examDate = null),
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 16,
+                    color: AppColors.coral,
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
+  }
+
+  static String _formatShortDate(DateTime dt) {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${dt.day} ${months[dt.month - 1]} ${dt.year}';
   }
 }

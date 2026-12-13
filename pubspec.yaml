@@ -1,7 +1,7 @@
 name: class_snap
 description: Class Snap — Offline-first lecture slide organizer with on-device OCR, custom study ordering, and Gen-Z Bento UI.
 publish_to: 'none'
-version: 1.2.3+6
+version: 1.3.0+7
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -32,6 +32,7 @@ dependencies:
   record: ^7.2.0
   just_audio: ^0.10.6
   http: ^1.6.0
+  crypto: ^3.0.3
   flutter_secure_storage: ^11.2.0
   file_picker: ^13.4.1
   syncfusion_flutter_pdf: ^35.2.15

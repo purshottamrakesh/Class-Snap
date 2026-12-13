@@ -28,6 +28,50 @@ class OcrQueueService {
     }
   }
 
+  /// Processes a single slide immediately (e.g. user-triggered "Re-run OCR"
+  /// after rotating/cropping an angled board photo).
+  Future<({String ocrText, OcrStatus status})> processSlideNow(
+    SlideItem slide,
+  ) async {
+    if (!isSupportedPlatform || slide.id == null) {
+      return (ocrText: slide.ocrText, status: slide.ocrStatus);
+    }
+
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final file = await LocalFileService.instance
+          .resolveRelativeFile(slide.imageRelPath);
+      if (!await file.exists()) {
+        await DbHelper.instance.updateSlideOcr(
+          slideId: slide.id!,
+          ocrText: '',
+          status: OcrStatus.failed,
+        );
+        return (ocrText: '', status: OcrStatus.failed);
+      }
+
+      final inputImage = InputImage.fromFilePath(file.path);
+      final recognized = await recognizer.processImage(inputImage);
+      final cleanText =
+          PdfParserService.sanitizeExtractedText(recognized.text);
+      await DbHelper.instance.updateSlideOcr(
+        slideId: slide.id!,
+        ocrText: cleanText,
+        status: OcrStatus.complete,
+      );
+      return (ocrText: cleanText, status: OcrStatus.complete);
+    } catch (_) {
+      await DbHelper.instance.updateSlideOcr(
+        slideId: slide.id!,
+        ocrText: '',
+        status: OcrStatus.failed,
+      );
+      return (ocrText: '', status: OcrStatus.failed);
+    } finally {
+      await recognizer.close();
+    }
+  }
+
   /// Processes any slides left with `OcrStatus.pending` from prior sessions.
   Future<void> resumePending({VoidCallback? onIndexed}) async {
     if (!isSupportedPlatform || _processing) return;

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 import '../../features/assistant/services/rag_engine.dart';
 import 'models/note_item.dart';
 import 'models/slide_item.dart';
@@ -18,7 +19,8 @@ class DbHelper {
   static final DbHelper instance = DbHelper._();
 
   static const _dbName = 'class_snap.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
+  static const _uuid = Uuid();
 
   Database? _db;
   Future<Database>? _opening;
@@ -71,17 +73,22 @@ class DbHelper {
       onCreate: (db, version) async {
         await _createCoreTables(db);
         await _createAssistantCoreTables(db);
+        await _ensureSubjectExamDateColumn(db);
         await _ensureSearchObjects(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _createAssistantCoreTables(db);
         }
+        if (oldVersion < 3) {
+          await _ensureSubjectExamDateColumn(db);
+        }
         await _ensureSearchObjects(db);
       },
       onOpen: (db) async {
         await _createCoreTables(db);
         await _createAssistantCoreTables(db);
+        await _ensureSubjectExamDateColumn(db);
         await _ensureSearchObjects(db);
       },
     );
@@ -94,7 +101,8 @@ class DbHelper {
         name TEXT NOT NULL,
         color_hex TEXT NOT NULL,
         icon_key TEXT DEFAULT 'book',
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        exam_date INTEGER
       );
     ''');
 
@@ -129,6 +137,14 @@ class DbHelper {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_slides_subject ON slides(subject_id, sort_order);',
     );
+  }
+
+  Future<void> _ensureSubjectExamDateColumn(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(subjects);');
+    final hasExamDate = cols.any((c) => c['name'] == 'exam_date');
+    if (!hasExamDate) {
+      await db.execute('ALTER TABLE subjects ADD COLUMN exam_date INTEGER;');
+    }
   }
 
   Future<void> _createAssistantCoreTables(Database db) async {
@@ -819,5 +835,217 @@ class DbHelper {
         await txn.insert('chat_messages', row);
       }
     });
+  }
+
+  /// Merges a validated backup into the current SQLite database without erasing
+  /// existing subjects, slides, voice memos, or notes. Remaps IDs and vault
+  /// asset paths cleanly, returning staged relative asset copy instructions.
+  Future<
+      ({
+        int subjectsAdded,
+        int slidesAdded,
+        int notesAdded,
+        List<({String srcRelPath, String destRelPath})> filesToCopy,
+      })> mergeBackupMap(
+    Map<String, List<Map<String, dynamic>>> validated, {
+    Set<String> existingVaultRelPaths = const {},
+  }) async {
+    final db = await database;
+    final usedRelPaths = Set<String>.from(existingVaultRelPaths);
+    final filesToCopy = <({String srcRelPath, String destRelPath})>[];
+    var subjectsAdded = 0;
+    var slidesAdded = 0;
+    var notesAdded = 0;
+
+    String allocateAssetDestPath(int targetSubjectId, String kind, String srcRel) {
+      if (srcRel.startsWith('blob:') ||
+          srcRel.startsWith('data:') ||
+          srcRel.startsWith('demo://')) {
+        return srcRel;
+      }
+      final baseName = p.posix.basename(srcRel);
+      var candidate = p.posix.join('subjects', 'sub_$targetSubjectId', kind, baseName);
+      if (usedRelPaths.contains(candidate)) {
+        final dot = baseName.lastIndexOf('.');
+        final ext = dot > 0 ? baseName.substring(dot) : '';
+        final prefix = kind == 'audio' ? 'memo' : 'slide';
+        candidate = p.posix.join(
+          'subjects',
+          'sub_$targetSubjectId',
+          kind,
+          '${prefix}_${_uuid.v4()}$ext',
+        );
+      }
+      usedRelPaths.add(candidate);
+      filesToCopy.add((srcRelPath: srcRel, destRelPath: candidate));
+      return candidate;
+    }
+
+    await db.transaction((txn) async {
+      final existingSubjectRows = await txn.query('subjects');
+      final existingSubjectBySignature = <String, int>{};
+      for (final row in existingSubjectRows) {
+        final id = row['id'] as int;
+        final name = ((row['name'] as String?) ?? '').trim().toLowerCase();
+        final createdAt = (row['created_at'] as int?) ?? 0;
+        existingSubjectBySignature['$name|$createdAt'] = id;
+      }
+
+      final subjectIdMap = <int, int>{};
+      final reusedSubjects = <int>{};
+
+      for (final row in validated['subjects'] ?? const []) {
+        final oldId = row['id'] as int;
+        final name = ((row['name'] as String?) ?? '').trim().toLowerCase();
+        final createdAt = (row['created_at'] as int?) ?? 0;
+        final sig = '$name|$createdAt';
+        final existingId = existingSubjectBySignature[sig];
+        if (existingId != null) {
+          subjectIdMap[oldId] = existingId;
+          reusedSubjects.add(existingId);
+        } else {
+          final insertRow = Map<String, Object?>.from(row)..remove('id');
+          final newId = await txn.insert('subjects', insertRow);
+          subjectIdMap[oldId] = newId;
+          subjectsAdded++;
+        }
+      }
+
+      // Timetable slots
+      final existingSlots = await txn.query('timetable');
+      final existingSlotSigs = <String>{
+        for (final s in existingSlots)
+          '${s['subject_id']}|${s['day_of_week']}|${s['start_minutes']}|${s['end_minutes']}',
+      };
+      for (final row in validated['timetable'] ?? const []) {
+        final newSid = subjectIdMap[row['subject_id'] as int];
+        if (newSid == null) continue;
+        final sig =
+            '$newSid|${row['day_of_week']}|${row['start_minutes']}|${row['end_minutes']}';
+        if (existingSlotSigs.contains(sig)) continue;
+        existingSlotSigs.add(sig);
+        final insertRow = Map<String, Object?>.from(row)
+          ..remove('id')
+          ..['subject_id'] = newSid;
+        await txn.insert('timetable', insertRow);
+      }
+
+      // Slides
+      final existingSlides = await txn.query('slides');
+      final existingSlideSigs = <String>{
+        for (final sl in existingSlides)
+          '${sl['subject_id']}|${sl['captured_at']}|${(sl['topic_label'] as String? ?? '').trim()}',
+      };
+      final nextOrderBySubject = <int, int>{};
+      for (final sl in existingSlides) {
+        final sid = sl['subject_id'] as int;
+        final order = (sl['sort_order'] as int?) ?? 0;
+        final cur = nextOrderBySubject[sid] ?? -1;
+        if (order > cur) nextOrderBySubject[sid] = order;
+      }
+
+      for (final row in validated['slides'] ?? const []) {
+        final newSid = subjectIdMap[row['subject_id'] as int];
+        if (newSid == null) continue;
+        final topic = ((row['topic_label'] as String?) ?? '').trim();
+        final capturedAt = (row['captured_at'] as int?) ?? 0;
+        final sig = '$newSid|$capturedAt|$topic';
+        if (reusedSubjects.contains(newSid) && existingSlideSigs.contains(sig)) {
+          continue;
+        }
+        existingSlideSigs.add(sig);
+
+        final srcImg = row['image_rel_path'] as String;
+        final destImg = allocateAssetDestPath(newSid, 'slides', srcImg);
+        final srcAudio = row['audio_rel_path'] as String?;
+        final destAudio = (srcAudio != null && srcAudio.isNotEmpty)
+            ? allocateAssetDestPath(newSid, 'audio', srcAudio)
+            : null;
+
+        final nextSort = (nextOrderBySubject[newSid] ?? -1) + 1;
+        nextOrderBySubject[newSid] = nextSort;
+
+        final insertRow = Map<String, Object?>.from(row)
+          ..remove('id')
+          ..['subject_id'] = newSid
+          ..['image_rel_path'] = destImg
+          ..['audio_rel_path'] = destAudio
+          ..['sort_order'] = nextSort;
+        await txn.insert('slides', insertRow);
+        slidesAdded++;
+      }
+
+      // Notes + Chunks
+      final existingNotes = await txn.query('notes');
+      final existingNoteBySig = <String, int>{
+        for (final n in existingNotes)
+          '${n['subject_id']}|${(n['title'] as String? ?? '').trim()}|${n['created_at']}':
+              n['id'] as int,
+      };
+      final noteIdMap = <int, int>{};
+      final skippedNoteIds = <int>{};
+
+      for (final row in validated['notes'] ?? const []) {
+        final oldNoteId = row['id'] as int;
+        final newSid = subjectIdMap[row['subject_id'] as int];
+        if (newSid == null) continue;
+        final title = ((row['title'] as String?) ?? '').trim();
+        final createdAt = (row['created_at'] as int?) ?? 0;
+        final sig = '$newSid|$title|$createdAt';
+        if (reusedSubjects.contains(newSid) && existingNoteBySig.containsKey(sig)) {
+          noteIdMap[oldNoteId] = existingNoteBySig[sig]!;
+          skippedNoteIds.add(oldNoteId);
+          continue;
+        }
+        final insertRow = Map<String, Object?>.from(row)
+          ..remove('id')
+          ..['subject_id'] = newSid;
+        final newNoteId = await txn.insert('notes', insertRow);
+        noteIdMap[oldNoteId] = newNoteId;
+        existingNoteBySig[sig] = newNoteId;
+        notesAdded++;
+      }
+
+      for (final row in validated['note_chunks'] ?? const []) {
+        final oldNoteId = row['note_id'] as int;
+        if (skippedNoteIds.contains(oldNoteId)) continue;
+        final newNoteId = noteIdMap[oldNoteId];
+        final newSid = subjectIdMap[row['subject_id'] as int];
+        if (newNoteId == null || newSid == null) continue;
+        final insertRow = Map<String, Object?>.from(row)
+          ..remove('id')
+          ..['note_id'] = newNoteId
+          ..['subject_id'] = newSid;
+        await txn.insert('note_chunks', insertRow);
+      }
+
+      // Chat messages
+      final existingChats = await txn.query('chat_messages');
+      final existingChatSigs = <String>{
+        for (final c in existingChats)
+          '${c['subject_id']}|${c['role']}|${c['created_at']}|${c['content']}',
+      };
+      for (final row in validated['chat_messages'] ?? const []) {
+        final newSid = subjectIdMap[row['subject_id'] as int];
+        if (newSid == null) continue;
+        final sig =
+            '$newSid|${row['role']}|${row['created_at']}|${row['content']}';
+        if (reusedSubjects.contains(newSid) && existingChatSigs.contains(sig)) {
+          continue;
+        }
+        existingChatSigs.add(sig);
+        final insertRow = Map<String, Object?>.from(row)
+          ..remove('id')
+          ..['subject_id'] = newSid;
+        await txn.insert('chat_messages', insertRow);
+      }
+    });
+
+    return (
+      subjectsAdded: subjectsAdded,
+      slidesAdded: slidesAdded,
+      notesAdded: notesAdded,
+      filesToCopy: filesToCopy,
+    );
   }
 }

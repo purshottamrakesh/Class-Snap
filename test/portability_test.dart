@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 import 'package:class_snap/core/database/models/note_item.dart';
@@ -9,6 +10,7 @@ import 'package:class_snap/core/database/models/timetable_slot.dart';
 import 'package:class_snap/core/feedback/feedback_sheet.dart';
 import 'package:class_snap/core/notifications/notification_service.dart';
 import 'package:class_snap/core/permissions/permissions_sheet.dart';
+import 'package:class_snap/core/study/study_streak_service.dart';
 import 'package:class_snap/core/updates/app_update_service.dart';
 import 'package:class_snap/core/updates/app_update_sheet.dart';
 import 'package:class_snap/features/assistant/providers/assistant_provider.dart';
@@ -16,12 +18,17 @@ import 'package:class_snap/features/assistant/services/pdf_parser_service.dart';
 import 'package:class_snap/features/camera/camera_screen.dart';
 import 'package:class_snap/features/dashboard/dashboard_screen.dart';
 import 'package:class_snap/features/dashboard/providers/subjects_provider.dart';
+import 'package:class_snap/features/dashboard/widgets/bento_subject_card.dart';
+import 'package:class_snap/features/dashboard/widgets/subject_picker_sheet.dart';
 import 'package:class_snap/features/folder_detail/folder_detail_screen.dart';
 import 'package:class_snap/features/folder_detail/providers/slides_provider.dart';
 import 'package:class_snap/features/portability/services/pdf_export_service.dart';
 import 'package:class_snap/features/portability/services/zip_backup_service.dart';
 import 'package:class_snap/features/portability/widgets/portability_sheet.dart';
+import 'package:class_snap/features/slide_viewer/slide_viewer_screen.dart';
+import 'package:class_snap/features/slide_viewer/widgets/slide_image_editor_sheet.dart';
 import 'package:class_snap/features/timetable/providers/timetable_provider.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,20 +77,35 @@ class _MultiSubjectsNotifier extends SubjectsNotifier {
 }
 
 class _TestSlidesNotifier extends SlidesBySubjectNotifier {
+  final List<SlideItem> _slides = [
+    const SlideItem(
+      id: 1,
+      subjectId: 1,
+      topicLabel: 'Deadlock Prevention',
+      imageRelPath: 'demo://slide_1',
+      sortOrder: 0,
+      ocrText: 'Coffman conditions prevent circular wait.',
+      ocrStatus: OcrStatus.complete,
+      noteText: 'Key exam topic • remember Banker algorithm — safe state.',
+      revisionStatus: RevisionStatus.mastered,
+      capturedAt: 1,
+    ),
+  ];
+
   @override
-  Future<List<SlideItem>> build(int arg) async => const [
-        SlideItem(
-          id: 1,
-          subjectId: 1,
-          topicLabel: 'Deadlock Prevention',
-          imageRelPath: 'demo://slide_1',
-          sortOrder: 0,
-          ocrText: 'Coffman conditions prevent circular wait.',
-          noteText: 'Key exam topic • remember Banker algorithm — safe state.',
-          revisionStatus: RevisionStatus.mastered,
-          capturedAt: 1,
-        ),
-      ];
+  Future<List<SlideItem>> build(int arg) async => List<SlideItem>.from(_slides);
+
+  @override
+  Future<void> updateOcrText(SlideItem slide, String ocrText) async {
+    final idx = _slides.indexWhere((s) => s.id == slide.id);
+    if (idx != -1) {
+      _slides[idx] = _slides[idx].copyWith(
+        ocrText: ocrText.trim(),
+        ocrStatus: OcrStatus.complete,
+      );
+      state = AsyncData(List<SlideItem>.from(_slides));
+    }
+  }
 }
 
 class _MultiSlideTestNotifier extends SlidesBySubjectNotifier {
@@ -491,22 +513,22 @@ void main() {
       final requiredClient = MockClient((_) async {
         return http.Response(
           jsonEncode({
-            'tag_name': 'v1.3.0',
-            'name': 'Class Snap v1.3.0',
+            'tag_name': 'v1.4.0',
+            'name': 'Class Snap v1.4.0',
             'html_url':
-                'https://github.com/purshottamrakesh/Class-Snap/releases/tag/v1.3.0',
+                'https://github.com/purshottamrakesh/Class-Snap/releases/tag/v1.4.0',
             'body':
-                'Added new export tools.\n<!-- class_snap_meta:{"min_version":"1.3.0","required":true,"billing_available":true} -->',
+                'Added new export tools.\n<!-- class_snap_meta:{"min_version":"1.4.0","required":true,"billing_available":true} -->',
             'assets': [
               {
-                'name': 'Class-Snap-v1.3.0.apk',
+                'name': 'Class-Snap-v1.4.0.apk',
                 'browser_download_url':
-                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0.apk',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk',
               },
               {
-                'name': 'Class-Snap-v1.3.0-iOS-unsigned.ipa',
+                'name': 'Class-Snap-v1.4.0-iOS-unsigned.ipa',
                 'browser_download_url':
-                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0-iOS-unsigned.ipa',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0-iOS-unsigned.ipa',
               },
             ],
           }),
@@ -521,11 +543,11 @@ void main() {
       expect(requiredRes.release?.billingAvailable, isTrue);
       expect(
         requiredRes.release?.apkDownloadUri.toString(),
-        contains('Class-Snap-v1.3.0.apk'),
+        contains('Class-Snap-v1.4.0.apk'),
       );
       expect(
         requiredRes.release?.ipaDownloadUri.toString(),
-        contains('Class-Snap-v1.3.0-iOS-unsigned.ipa'),
+        contains('Class-Snap-v1.4.0-iOS-unsigned.ipa'),
       );
 
       final notFoundClient = MockClient((_) async => http.Response('{}', 404));
@@ -657,15 +679,51 @@ void main() {
 
       expect(find.text('Backup'), findsOneWidget);
       expect(find.text('Timetable'), findsOneWidget);
-      expect(find.text('Access'), findsOneWidget);
-      expect(find.text('Updates'), findsOneWidget);
-      expect(find.text('Feedback'), findsOneWidget);
+      expect(find.text('Vault & Support'), findsOneWidget);
+      expect(find.text('Access'), findsNothing);
+      expect(find.text('Updates'), findsNothing);
+      expect(find.text('Feedback'), findsNothing);
       expect(find.text('Offline vault · On-device RAG'), findsNothing);
       await tester.tap(find.text('Backup'));
       await tester.pumpAndSettle();
 
       expect(find.text('Portability & Offline Backup'), findsOneWidget);
       expect(find.textContaining('Check App Updates'), findsOneWidget);
+    });
+
+    testWidgets(
+        'DashboardScreen Vault & Support opens unified hub with streak, updates & feedback',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsProvider.overrideWith(_TestSubjectsNotifier.new),
+            slidesBySubjectProvider.overrideWith(_TestSlidesNotifier.new),
+            notesBySubjectProvider.overrideWith(_TestNotesNotifier.new),
+            timetableProvider.overrideWith(_TestTimetableNotifier.new),
+          ],
+          child: const MaterialApp(
+            home: DashboardScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Vault & Support'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Vault & Support'), findsWidgets);
+      expect(find.textContaining('Study Streak'), findsOneWidget);
+      expect(find.text('Last Backup & Restore'), findsOneWidget);
+      expect(find.text('App Updates'), findsOneWidget);
+      expect(find.text('Device Permissions'), findsOneWidget);
+      expect(find.text('AI Study Assistant (BYOK)'), findsOneWidget);
+      expect(find.text('Share Feedback & Support'), findsOneWidget);
     });
 
     testWidgets('PermissionsSheet renders camera, mic, storage & alert controls',
@@ -768,15 +826,15 @@ void main() {
             body: AppUpdateSheet(
               initialResult: UpdateCheckResult(
                 status: UpdateCheckStatus.updateAvailable,
-                message: 'Version 1.3.0 is ready to download.',
+                message: 'Version 1.4.0 is ready to download.',
                 release: AppReleaseInfo(
-                  version: '1.3.0',
-                  tagName: 'v1.3.0',
-                  title: 'Class Snap v1.3.0',
+                  version: '1.4.0',
+                  tagName: 'v1.4.0',
+                  title: 'Class Snap v1.4.0',
                   notes: 'Release signed for seamless in-place updates.',
                   releasePageUri: AppUpdateService.releasesPageUri,
                   apkDownloadUri: Uri.parse(
-                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.3.0/Class-Snap-v1.3.0.apk',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk',
                   ),
                 ),
               ),
@@ -788,7 +846,7 @@ void main() {
 
       expect(find.text('Keep Your Data Safe While Updating'), findsOneWidget);
       expect(find.text('Backup Vault (.zip) First'), findsOneWidget);
-      expect(find.text('Download (v1.3.0)'), findsOneWidget);
+      expect(find.text('Download (v1.4.0)'), findsOneWidget);
     });
 
     testWidgets(
@@ -1055,6 +1113,530 @@ void main() {
       expect(scheduled.difference(installedAt), const Duration(hours: 12));
       expect(scheduled.hour, 20);
       expect(scheduled.minute, 30);
+    });
+  });
+
+  group('AppUpdateService Resumable SHA-256 Downloader', () {
+    tearDown(() {
+      AppUpdateService.instance.downloadState.value =
+          const UpdateDownloadState.idle();
+    });
+
+    test('parses .sha256 sidecar, ZIP magic header, and Content-Range totals',
+        () {
+      const digest =
+          'A1B2C3D4E5F60718293A4B5C6D7E8F90123456789ABCDEF0123456789ABCDEF0';
+      expect(
+        AppUpdateService.parseSha256FileContent(
+          '$digest  Class-Snap-v1.3.0.apk\n',
+        ),
+        digest.toLowerCase(),
+      );
+      expect(AppUpdateService.parseSha256FileContent('invalid'), isNull);
+
+      expect(
+        AppUpdateService.hasApkZipMagicHeader([0x50, 0x4B, 0x03, 0x04, 1, 2]),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.hasApkZipMagicHeader(utf8.encode('<html>404</html>')),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.parseTotalBytesFromContentRange('bytes 512-2047/2048'),
+        2048,
+      );
+    });
+
+    test('checkForUpdates captures .apk.sha256 URI and apkSizeBytes', () async {
+      final client = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'v1.4.0',
+            'name': 'Class Snap v1.4.0',
+            'html_url':
+                'https://github.com/purshottamrakesh/Class-Snap/releases/tag/v1.4.0',
+            'body': 'Resumable updater.',
+            'assets': [
+              {
+                'name': 'Class-Snap-v1.4.0.apk',
+                'size': 424242,
+                'browser_download_url':
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk',
+              },
+              {
+                'name': 'Class-Snap-v1.4.0.apk.sha256',
+                'size': 90,
+                'browser_download_url':
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk.sha256',
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final res = await AppUpdateService.instance.checkForUpdates(client: client);
+      expect(res.release?.apkSizeBytes, 424242);
+      expect(
+        res.release?.apkSha256Uri.toString(),
+        endsWith('Class-Snap-v1.4.0.apk.sha256'),
+      );
+    });
+
+    test(
+        'downloadAndVerifyApk auto-resumes via HTTP Range after mid-stream drop and verifies SHA-256',
+        () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_resume_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final payload = Uint8List.fromList([
+        0x50,
+        0x4B,
+        0x03,
+        0x04,
+        ...List<int>.generate(2044, (i) => (i * 17) & 0xFF),
+      ]);
+      final expectedHex = sha256.convert(payload).toString().toLowerCase();
+
+      var apkCalls = 0;
+      String? observedRangeHeader;
+      final client = MockClient.streaming((request, _) async {
+        if (request.url.path.endsWith('.apk.sha256')) {
+          return http.StreamedResponse(
+            Stream.value(utf8.encode('$expectedHex  Class-Snap-v1.4.0.apk\n')),
+            200,
+          );
+        }
+        apkCalls += 1;
+        if (apkCalls == 1) {
+          Stream<List<int>> droppingStream() async* {
+            yield payload.sublist(0, 512);
+            throw const SocketException('Wi-Fi switched to mobile data');
+          }
+
+          return http.StreamedResponse(
+            droppingStream(),
+            200,
+            contentLength: payload.length,
+          );
+        }
+
+        observedRangeHeader = request.headers['range'];
+        expect(observedRangeHeader, 'bytes=512-');
+        return http.StreamedResponse(
+          Stream.value(payload.sublist(512)),
+          206,
+          headers: {
+            'content-range': 'bytes 512-${payload.length - 1}/${payload.length}',
+          },
+          contentLength: payload.length - 512,
+        );
+      });
+
+      final release = AppReleaseInfo(
+        version: '1.4.0',
+        tagName: 'v1.4.0',
+        title: 'Class Snap v1.4.0',
+        notes: '',
+        releasePageUri: AppUpdateService.releasesPageUri,
+        apkDownloadUri: Uri.parse(
+          'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk',
+        ),
+        apkSha256Uri: Uri.parse(
+          'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk.sha256',
+        ),
+        apkSizeBytes: payload.length,
+      );
+
+      final downloaded = await AppUpdateService.instance.downloadAndVerifyApk(
+        release,
+        client: client,
+        overrideDir: tempDir,
+        retryBaseDelay: Duration.zero,
+      );
+
+      expect(downloaded, isNotNull);
+      expect(await downloaded!.readAsBytes(), equals(payload));
+      expect(observedRangeHeader, 'bytes=512-');
+      expect(
+        AppUpdateService.instance.downloadState.value.phase,
+        UpdateDownloadPhase.readyToInstall,
+      );
+      expect(
+        AppUpdateService.instance.downloadState.value.expectedSha256,
+        expectedHex,
+      );
+    });
+
+    test('downloadAndVerifyApk rejects corrupted SHA-256 payload', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_bad_sha_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final payload = Uint8List.fromList([
+        0x50,
+        0x4B,
+        0x03,
+        0x04,
+        ...List<int>.filled(512, 9),
+      ]);
+      const wrongDigest =
+          '0000000000000000000000000000000000000000000000000000000000000000';
+
+      final client = MockClient.streaming((request, _) async {
+        if (request.url.path.endsWith('.apk.sha256')) {
+          return http.StreamedResponse(
+            Stream.value(utf8.encode('$wrongDigest  Class-Snap-v1.4.0.apk')),
+            200,
+          );
+        }
+        return http.StreamedResponse(
+          Stream.value(payload),
+          200,
+          contentLength: payload.length,
+        );
+      });
+
+      final release = AppReleaseInfo(
+        version: '1.4.0',
+        tagName: 'v1.4.0',
+        title: 'Class Snap v1.4.0',
+        notes: '',
+        releasePageUri: AppUpdateService.releasesPageUri,
+        apkDownloadUri: Uri.parse(
+          'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk',
+        ),
+        apkSha256Uri: Uri.parse(
+          'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk.sha256',
+        ),
+        apkSizeBytes: payload.length,
+      );
+
+      final result = await AppUpdateService.instance.downloadAndVerifyApk(
+        release,
+        client: client,
+        overrideDir: tempDir,
+        retryBaseDelay: Duration.zero,
+      );
+      expect(result, isNull);
+      expect(
+        AppUpdateService.instance.downloadState.value.phase,
+        UpdateDownloadPhase.error,
+      );
+    });
+  });
+
+  group('Study Streak, Exam Countdown & Backup v3', () {
+    test('StudyStreakService computes consecutive, same-day & broken streaks',
+        () {
+      const initial = StudyStreakState();
+      final day1 = DateTime(2026, 12, 10, 9, 0);
+      final s1 = StudyStreakService.computeNextStreak(initial, day1);
+      expect(s1.currentStreakDays, 1);
+      expect(s1.longestStreakDays, 1);
+      expect(s1.todayActivityCount, 1);
+
+      final day1Later = DateTime(2026, 12, 10, 20, 0);
+      final s1Again = StudyStreakService.computeNextStreak(s1, day1Later);
+      expect(s1Again.currentStreakDays, 1);
+      expect(s1Again.todayActivityCount, 2);
+
+      final day2 = DateTime(2026, 12, 11, 10, 0);
+      final s2 = StudyStreakService.computeNextStreak(s1Again, day2);
+      expect(s2.currentStreakDays, 2);
+      expect(s2.longestStreakDays, 2);
+      expect(s2.todayActivityCount, 1);
+      expect(s2.effectiveStreak(now: day2), 2);
+      expect(
+        s2.effectiveStreak(now: DateTime(2026, 12, 13, 10, 0)),
+        0,
+      );
+
+      final day5 = DateTime(2026, 12, 14, 10, 0);
+      final sReset = StudyStreakService.computeNextStreak(s2, day5);
+      expect(sReset.currentStreakDays, 1);
+      expect(sReset.longestStreakDays, 2);
+    });
+
+    test('Subject computes calendar daysUntilExam & countdown labels', () {
+      final now = DateTime(2026, 12, 13, 14, 30);
+      final todaySub = Subject(
+        id: 1,
+        name: 'OS',
+        colorHex: '#6366F1',
+        createdAt: 1,
+        examDateMs: DateTime(2026, 12, 13, 9, 0).millisecondsSinceEpoch,
+      );
+      expect(todaySub.daysUntilExam(now: now), 0);
+      expect(todaySub.examCountdownLabel(now: now), 'Exam Today');
+
+      final tomorrowSub = todaySub.copyWith(
+        examDateMs: DateTime(2026, 12, 14, 18, 0).millisecondsSinceEpoch,
+      );
+      expect(tomorrowSub.examCountdownLabel(now: now), 'Exam Tomorrow');
+
+      final fiveDaySub = todaySub.copyWith(
+        examDateMs: DateTime(2026, 12, 18, 10, 0).millisecondsSinceEpoch,
+      );
+      expect(fiveDaySub.examCountdownLabel(now: now), 'Exam in 5d');
+
+      final pastSub = todaySub.copyWith(
+        examDateMs: DateTime(2026, 12, 11, 10, 0).millisecondsSinceEpoch,
+      );
+      expect(pastSub.examCountdownLabel(now: now), 'Exam passed');
+
+      final cleared = fiveDaySub.copyWith(clearExamDate: true);
+      expect(cleared.examDateMs, isNull);
+      expect(cleared.examCountdownLabel(now: now), isNull);
+    });
+
+    test('ZipBackupService preserves optional exam_date & BackupMetadata', () {
+      final validated = ZipBackupService.validateDatabasePayload({
+        'subjects': [
+          {
+            'id': 1,
+            'name': 'DBMS',
+            'color_hex': '#6366F1',
+            'created_at': 100,
+            'exam_date': 1798000000000,
+          },
+          {
+            'id': 2,
+            'name': 'CN',
+            'color_hex': '#06B6D4',
+            'created_at': 200,
+          },
+        ],
+        'timetable': <dynamic>[],
+        'slides': <dynamic>[],
+        'notes': <dynamic>[],
+        'note_chunks': <dynamic>[],
+        'chat_messages': <dynamic>[],
+      });
+      expect(validated['subjects']![0]['exam_date'], 1798000000000);
+      expect(validated['subjects']![1]['exam_date'], isNull);
+
+      const meta = BackupMetadata(
+        exportedAtIso: '2026-12-13T10:15:00Z',
+        fileName: 'class_snap_vault.zip',
+        displayPath: 'Downloads/ClassSnap/class_snap_vault.zip',
+        zipBytesLength: 102400,
+        assetCount: 4,
+      );
+      final roundTrip = BackupMetadata.fromJson(meta.toJson());
+      expect(roundTrip.fileName, 'class_snap_vault.zip');
+      expect(roundTrip.zipBytesLength, 102400);
+      expect(roundTrip.assetCount, 4);
+    });
+  });
+
+  group('SlideImageTransform Offline Crop & 90° Rotation', () {
+    Future<Uint8List> makeTestPng(int width, int height) async {
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(
+        recorder,
+        Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+        Paint()..color = const Color(0xFF6366F1),
+      );
+      final pic = recorder.endRecording();
+      final img = await pic.toImage(width, height);
+      final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      return bytes!.buffer.asUint8List();
+    }
+
+    test('clampNormalizedCrop enforces bounds and min extent', () {
+      final clamped = SlideImageTransform.clampNormalizedCrop(
+        const Rect.fromLTRB(-0.5, 0.95, 0.02, 1.4),
+      );
+      expect(clamped.left, 0.0);
+      expect(clamped.top, closeTo(0.90, 0.001));
+      expect(clamped.right, closeTo(0.10, 0.001));
+      expect(clamped.bottom, 1.0);
+    });
+
+    test('transformBytes swaps dimensions on 90° rotation and crops cleanly',
+        () async {
+      final srcPng = await makeTestPng(40, 20);
+      final rotated = await SlideImageTransform.transformBytes(
+        srcPng,
+        quarterTurns: 1,
+      );
+      final codecRot = await ui.instantiateImageCodec(rotated);
+      final frameRot = await codecRot.getNextFrame();
+      expect(frameRot.image.width, 20);
+      expect(frameRot.image.height, 40);
+      frameRot.image.dispose();
+      codecRot.dispose();
+
+      final cropped = await SlideImageTransform.transformBytes(
+        srcPng,
+        normalizedCrop: const Rect.fromLTWH(0.25, 0, 0.5, 0.5),
+      );
+      final codecCrop = await ui.instantiateImageCodec(cropped);
+      final frameCrop = await codecCrop.getNextFrame();
+      expect(frameCrop.image.width, 20);
+      expect(frameCrop.image.height, 10);
+      frameCrop.image.dispose();
+      codecCrop.dispose();
+    });
+  });
+
+  group('v1.3.0 Student Workflow Widgets', () {
+    testWidgets(
+        'SlideViewerScreen shows Crop/Share controls and interactive OCR drawer',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            slidesBySubjectProvider.overrideWith(_TestSlidesNotifier.new),
+          ],
+          child: const MaterialApp(
+            home: SlideViewerScreen(subjectId: 1, initialIndex: 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Crop & Rotate Slide'), findsOneWidget);
+      expect(find.byTooltip('Share Slide'), findsOneWidget);
+      expect(find.text('OCR'), findsOneWidget);
+
+      await tester.tap(find.text('OCR'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('OCR Text'), findsOneWidget);
+      expect(find.text('OCR Indexed'), findsOneWidget);
+      expect(
+        find.text('Coffman conditions prevent circular wait.'),
+        findsOneWidget,
+      );
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Re-run OCR'), findsOneWidget);
+
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Extracted Slide Text'), findsOneWidget);
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'Updated Banker safety condition.',
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Updated Banker safety condition.'), findsOneWidget);
+    });
+
+    testWidgets(
+        'BentoSubjectCard displays upcoming Exam Countdown pill & SubjectPickerSheet shows Exam Date chip',
+        (WidgetTester tester) async {
+      final now = DateTime.now();
+      final threeDaysFromNow = DateTime(now.year, now.month, now.day, 12)
+          .add(const Duration(days: 3))
+          .millisecondsSinceEpoch;
+      final subject = Subject(
+        id: 1,
+        name: 'Operating Systems',
+        colorHex: '#6366F1',
+        createdAt: 1,
+        slideCount: 4,
+        masteredCount: 2,
+        examDateMs: threeDaysFromNow,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsProvider.overrideWith(_TestSubjectsNotifier.new),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  BentoSubjectCard(
+                    subject: subject,
+                    index: 0,
+                    onTap: () {},
+                    onLongPress: () {},
+                  ),
+                  const Expanded(
+                    child: SingleChildScrollView(
+                      child: SubjectPickerSheet(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Exam in 3d'), findsOneWidget);
+      expect(find.text('Optional: Set Exam Date'), findsOneWidget);
+    });
+
+    testWidgets(
+        'AppUpdateSheet renders resumable download progress, SHA-256 badge & Pause/Cancel',
+        (WidgetTester tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        AppUpdateService.instance.downloadState.value =
+            const UpdateDownloadState.idle();
+      });
+
+      AppUpdateService.instance.downloadState.value = const UpdateDownloadState(
+        phase: UpdateDownloadPhase.downloading,
+        tagName: 'v1.4.0',
+        downloadedBytes: 1024 * 1024,
+        totalBytes: 2 * 1024 * 1024,
+        expectedSha256:
+            'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+        statusHint: 'Downloading v1.4.0 APK...',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AppUpdateSheet(
+              initialResult: UpdateCheckResult(
+                status: UpdateCheckStatus.updateAvailable,
+                message: 'Version 1.4.0 is ready to download.',
+                release: AppReleaseInfo(
+                  version: '1.4.0',
+                  tagName: 'v1.4.0',
+                  title: 'Class Snap v1.4.0',
+                  notes: 'Resumable update',
+                  releasePageUri: AppUpdateService.releasesPageUri,
+                  apkDownloadUri: Uri.parse(
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('50%'), findsOneWidget);
+      expect(find.textContaining('SHA-256:'), findsOneWidget);
+      expect(find.text('Pause'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
     });
   });
 }

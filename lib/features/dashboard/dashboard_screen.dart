@@ -11,6 +11,7 @@ import '../../core/feedback/feedback_sheet.dart';
 import '../../core/notifications/notification_service.dart';
 import '../../core/permissions/permission_service.dart';
 import '../../core/permissions/permissions_sheet.dart';
+import '../../core/study/study_streak_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_states.dart';
@@ -20,10 +21,12 @@ import '../../core/theme/bento_surface.dart';
 import '../../core/updates/app_update_service.dart';
 import '../../core/updates/app_update_sheet.dart';
 import '../assistant/widgets/byok_settings_sheet.dart';
+import '../portability/services/zip_backup_service.dart';
 import '../portability/widgets/portability_sheet.dart';
 import 'providers/subjects_provider.dart';
 import 'widgets/bento_subject_card.dart';
 import 'widgets/subject_picker_sheet.dart';
+import 'widgets/vault_support_sheet.dart';
 
 /// Screen 1: Adaptive Arc/Craft Workspace Dashboard.
 ///
@@ -47,6 +50,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     NotificationService.instance.openFeedbackRequested.addListener(
       _handleNotificationFeedbackTap,
     );
+    unawaited(StudyStreakService.instance.loadIfNeeded());
+    unawaited(ZipBackupService.loadLastBackupMetadata());
     WidgetsBinding.instance.addPostFrameCallback((_) => _runPostFrameSetup());
   }
 
@@ -70,6 +75,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(AppUpdateService.instance.refreshInstallPermissionFlag());
       _checkUpdatesQuietly(fromResume: true);
     }
   }
@@ -438,12 +444,32 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                                 initialSubjectId:
                                                     activeSubject.id,
                                               ),
-                                              onOpenPermissions: () =>
-                                                  PermissionsSheet.show(context),
-                                              onOpenUpdates: () =>
-                                                  AppUpdateSheet.show(context),
-                                              onOpenFeedback: () =>
-                                                  FeedbackSheet.show(context),
+                                              onOpenVaultSupport: () =>
+                                                  VaultSupportSheet.show(
+                                                context,
+                                                activeSubjectId:
+                                                    activeSubject.id,
+                                                onOpenPortability: () =>
+                                                    PortabilitySheet.show(
+                                                  context,
+                                                  initialSubjectId:
+                                                      activeSubject.id,
+                                                ),
+                                                onOpenUpdates: () =>
+                                                    AppUpdateSheet.show(
+                                                  context,
+                                                ),
+                                                onOpenPermissions: () =>
+                                                    PermissionsSheet.show(
+                                                  context,
+                                                ),
+                                                onOpenByok: () =>
+                                                    ByokSettingsSheet.show(
+                                                  context,
+                                                ),
+                                                onOpenFeedback: () =>
+                                                    FeedbackSheet.show(context),
+                                              ),
                                             ),
                                           ],
                                         ),
@@ -841,6 +867,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         side: BorderSide(color: border),
       ),
       builder: (sheetCtx) {
+        final examLabel = subject.examCountdownLabel();
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(20),
@@ -853,6 +880,35 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   onTap: () {
                     Navigator.pop(sheetCtx);
                     _showRenameDialog(context, ref, subject);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.event_available_rounded),
+                  title: Text(
+                    subject.examDateMs == null
+                        ? 'Set Exam Date'
+                        : 'Edit Exam Date',
+                  ),
+                  subtitle: examLabel != null ? Text(examLabel) : null,
+                  trailing: subject.examDateMs != null
+                      ? IconButton(
+                          tooltip: 'Clear exam date',
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: AppColors.coral,
+                          ),
+                          onPressed: () async {
+                            Navigator.pop(sheetCtx);
+                            await ref
+                                .read(subjectsProvider.notifier)
+                                .updateExamDate(subject, null);
+                          },
+                        )
+                      : null,
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _pickExamDate(context, ref, subject);
                   },
                 ),
                 ListTile(
@@ -879,6 +935,29 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         );
       },
     );
+  }
+
+  Future<void> _pickExamDate(
+    BuildContext context,
+    WidgetRef ref,
+    Subject subject,
+  ) async {
+    final now = DateTime.now();
+    final initial = subject.examDateMs != null
+        ? DateTime.fromMillisecondsSinceEpoch(subject.examDateMs!)
+        : now.add(const Duration(days: 14));
+    final first = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(first) ? first : initial,
+      firstDate: first,
+      lastDate: now.add(const Duration(days: 730)),
+      helpText: '${subject.name} Exam Date',
+    );
+    if (picked == null) return;
+    await ref
+        .read(subjectsProvider.notifier)
+        .updateExamDate(subject, picked.millisecondsSinceEpoch);
   }
 
   void _showRenameDialog(
@@ -1664,6 +1743,49 @@ class _ActiveSpotlightCard extends StatelessWidget {
             '${subject.masteredCount} of ${subject.slideCount} slides mastered in your study sequence',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
+          if (subject.examCountdownLabel() case final examLabel?) ...[
+            const SizedBox(height: 8),
+            Builder(
+              builder: (context) {
+                final days = subject.daysUntilExam();
+                final color = days != null && days < 0
+                    ? AppColors.darkTextMuted
+                    : (days != null && days <= 3
+                        ? AppColors.coral
+                        : (days != null && days <= 7
+                            ? AppColors.amber
+                            : accent));
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                    border: Border.all(color: color.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.event_rounded, size: 12, color: color),
+                      const SizedBox(width: 5),
+                      Text(
+                        examLabel,
+                        style: AppTypography.tabular(
+                          TextStyle(
+                            color: color,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
           const SizedBox(height: 12),
           ClipRRect(
             borderRadius: BorderRadius.circular(AppTheme.pillRadius),
@@ -1856,9 +1978,57 @@ class _VaultSummaryBentoCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Text(
-            '100% private on-device SQLite + FTS5',
-            style: Theme.of(context).textTheme.bodySmall,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '100% private on-device SQLite + FTS5',
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(width: 8),
+              ValueListenableBuilder<StudyStreakState>(
+                valueListenable: StudyStreakService.instance.state,
+                builder: (context, streak, _) {
+                  final days = streak.effectiveStreak();
+                  final color =
+                      days > 0 ? AppColors.amber : AppColors.darkTextMuted;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                      border: Border.all(color: color.withValues(alpha: 0.35)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.local_fire_department_rounded,
+                          size: 12,
+                          color: color,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${days}d streak',
+                          style: AppTypography.tabular(
+                            TextStyle(
+                              color: color,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
         ],
       ),
@@ -1873,9 +2043,7 @@ class _CompactVaultStrip extends StatelessWidget {
     required this.overallPercent,
     required this.onOpenTimetable,
     required this.onOpenPortability,
-    required this.onOpenPermissions,
-    required this.onOpenUpdates,
-    required this.onOpenFeedback,
+    required this.onOpenVaultSupport,
   });
 
   final int subjectCount;
@@ -1883,9 +2051,7 @@ class _CompactVaultStrip extends StatelessWidget {
   final int overallPercent;
   final VoidCallback onOpenTimetable;
   final VoidCallback onOpenPortability;
-  final VoidCallback onOpenPermissions;
-  final VoidCallback onOpenUpdates;
-  final VoidCallback onOpenFeedback;
+  final VoidCallback onOpenVaultSupport;
 
   @override
   Widget build(BuildContext context) {
@@ -1907,10 +2073,56 @@ class _CompactVaultStrip extends StatelessWidget {
         spacing: 8,
         runSpacing: 8,
         children: [
-          Text(
-            '$subjectCount subjects · $totalSlides slides · $overallPercent% mastered',
-            style:
-                AppTypography.tabular(Theme.of(context).textTheme.bodySmall),
+          ValueListenableBuilder<StudyStreakState>(
+            valueListenable: StudyStreakService.instance.state,
+            builder: (context, streak, _) {
+              final days = streak.effectiveStreak();
+              return Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '$subjectCount subjects · $totalSlides slides · $overallPercent% mastered',
+                    style: AppTypography.tabular(
+                      Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  if (days > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.amber.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.local_fire_department_rounded,
+                            size: 11,
+                            color: AppColors.amber,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            '${days}d',
+                            style: AppTypography.tabular(
+                              const TextStyle(
+                                color: AppColors.amber,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
           Wrap(
             spacing: 6,
@@ -1922,7 +2134,7 @@ class _CompactVaultStrip extends StatelessWidget {
                 semanticLabel: 'Backup Vault & Export PDF',
                 child: Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     color: AppColors.mint.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(AppTheme.pillRadius),
@@ -1931,7 +2143,7 @@ class _CompactVaultStrip extends StatelessWidget {
                     'Backup',
                     style: TextStyle(
                       color: AppColors.mint,
-                      fontSize: 11,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -1942,7 +2154,7 @@ class _CompactVaultStrip extends StatelessWidget {
                 focusBorderRadius: AppTheme.pillRadius,
                 child: Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     color: AppColors.amber.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(AppTheme.pillRadius),
@@ -1951,71 +2163,57 @@ class _CompactVaultStrip extends StatelessWidget {
                     'Timetable',
                     style: TextStyle(
                       color: AppColors.amber,
-                      fontSize: 11,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
               ),
-              SpringTactile(
-                onTap: onOpenPermissions,
-                focusBorderRadius: AppTheme.pillRadius,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.indigo.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-                  ),
-                  child: const Text(
-                    'Access',
-                    style: TextStyle(
-                      color: AppColors.indigo,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
+              ValueListenableBuilder<UpdateCheckResult?>(
+                valueListenable: AppUpdateService.instance.latestResult,
+                builder: (context, updateRes, _) {
+                  final hasUpdate = updateRes?.hasUpdate == true;
+                  return SpringTactile(
+                    onTap: onOpenVaultSupport,
+                    focusBorderRadius: AppTheme.pillRadius,
+                    semanticLabel: 'Open Vault and Support Hub',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.cyan.withValues(alpha: 0.14),
+                        borderRadius:
+                            BorderRadius.circular(AppTheme.pillRadius),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (hasUpdate) ...[
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                color: AppColors.cyan,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                          ],
+                          const Text(
+                            'Vault & Support',
+                            style: TextStyle(
+                              color: AppColors.cyan,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ),
-              ),
-              SpringTactile(
-                onTap: onOpenUpdates,
-                focusBorderRadius: AppTheme.pillRadius,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.cyan.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-                  ),
-                  child: const Text(
-                    'Updates',
-                    style: TextStyle(
-                      color: AppColors.cyan,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-              SpringTactile(
-                onTap: onOpenFeedback,
-                focusBorderRadius: AppTheme.pillRadius,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.amber.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-                  ),
-                  child: const Text(
-                    'Feedback',
-                    style: TextStyle(
-                      color: AppColors.amber,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
+                  );
+                },
               ),
             ],
           ),

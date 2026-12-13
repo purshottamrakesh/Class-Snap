@@ -42,12 +42,12 @@
 
 ### Android APK (Any Device)
 1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest).
-2. Download `Class-Snap-v1.2.3.apk` (universal release-signed APK for `armeabi-v7a`, `arm64-v8a`, and `x86_64`, plus optional `.sha256` verification file).
-3. Allow **Install unknown apps** for your browser or file manager (Android 7.0+ / `minSdk 24`) and install. *(Upgrading from a pre-`v1.2.2` preview? Export **Backup → Export Vault (.zip)** first, uninstall the old preview, install `v1.2.3`, and tap **Restore (.zip)** — from `v1.2.2+` onward, every future update installs smoothly in-place without uninstalling or losing data.)*
+2. Download `Class-Snap-v1.3.0.apk` (universal release-signed APK for `armeabi-v7a`, `arm64-v8a`, and `x86_64`, plus `.sha256` verification file).
+3. Allow **Install unknown apps** once (`REQUEST_INSTALL_PACKAGES`) and install. *(Upgrading from `v1.2.2+`? Tap **Download** right inside **Vault & Support → App Updates** to stream the update with automatic pause/resume, SHA-256 verification, and in-place installation without losing data — or export **Backup → Export Vault (.zip)** first when migrating from older previews.)*
 4. On first launch, tap **Allow All Permissions** in the setup sheet (or grant individually) for **Camera**, **Microphone (Voice Notes)**, **Local Storage / Photos**, and **Lecture Notifications**.
 
 ### iPhone / iPad (iOS Variant)
-1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest) and download `Class-Snap-v1.2.3-iOS-unsigned.ipa` to sideload via **AltStore**, **SideStore**, or **Sideloadly**, OR build directly from source on macOS (`ios/` configured for iOS 15.0+ Swift Package Manager):
+1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest) and download `Class-Snap-v1.3.0-iOS-unsigned.ipa` to sideload via **AltStore**, **SideStore**, or **Sideloadly**, OR build directly from source on macOS (`ios/` configured for iOS 15.0+ Swift Package Manager):
    ```bash
    flutter config --enable-swift-package-manager
    flutter pub get
@@ -56,33 +56,33 @@
 2. Includes full native iOS permission declarations (`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`), background audio support, Apple **Files** document sharing (`UIFileSharingEnabled`), Keychain BYOK storage, and local `UNUserNotificationCenter` class reminders.
 
 > [!NOTE]
-> **Built-In In-App Updates (`AppUpdateService`):** Class Snap periodically checks `api.github.com/repos/purshottamrakesh/Class-Snap/releases/latest` (opt-out toggleable under **App Updates**), sends zero personal/device data, and redirects safely to verified GitHub Release/APK/IPA links whenever a new version, feature module, or billing update ships — never crashing when offline.
+> **Resumable In-App Updates & SHA-256 Integrity (`AppUpdateService`):** Class Snap periodically checks `api.github.com/repos/purshottamrakesh/Class-Snap/releases/latest` (opt-out toggleable under **App Updates**), streams Android APK updates cleanly over HTTP `Range` with automatic network-drop resume, verifies `PK\x03\x04` headers + streaming `.apk.sha256` digests before installation via Android `FileProvider`, and sends zero personal/device data — never crashing when offline.
 
 ---
 
 ## Core Workflow
 
-1. **Clean Vault Start & Subject Organization (`DashboardScreen`)**
+1. **Clean Vault Start, Exam Countdowns, Study Streak & Subject Hub (`DashboardScreen`)**
    - Starts completely empty (no fake dummy subjects or sample slides on Android, iOS, or Web).
-   - Organize lectures into color-coded Bento subject folders with live mastery rings and responsive Desktop Navigation Rail (`>= 780px`) or Mobile Frosted Glass Dock (`< 780px`).
-   - Built-in **Permissions Setup (`PermissionsSheet`)** requests Camera, Voice Microphone, Local Storage/Photos, and Class Notifications cleanly on startup or anytime via **Access** / **Device Permissions**, schedules a one-time 12-hour post-install feedback/star reminder for new users, and offers an in-app **Feedback & Star Repo** sheet (`FeedbackSheet`).
-2. **Photo-Only Direct Capture + Folder Choice + Topic & Sticky Note + Zoom (3×–8×) (`CameraScreen` & `FolderDetailScreen`)**
+   - Organize lectures into color-coded Bento subject folders with live mastery rings, optional **Exam Date Countdowns** (`Today`, `Tomorrow`, `Exam in Xd`), an offline **Daily Study Streak** counter (`StudyStreakService`), and responsive Desktop Navigation Rail (`>= 780px`) or Mobile Frosted Glass Dock (`< 780px`) with a calm **Backup · Timetable · Vault & Support** action strip (`VaultSupportSheet`).
+   - Built-in **Permissions Setup (`PermissionsSheet`)** requests Camera, Voice Microphone, Local Storage/Photos, and Class Notifications cleanly on startup or anytime inside **Vault & Support → Device Permissions**, schedules a one-time 12-hour post-install feedback/star reminder for new users, and offers an in-app **Feedback & Star Repo** sheet (`FeedbackSheet`).
+2. **Photo-Only Direct Capture + Batch Multi-Image Import + Offline Crop/Rotate (`CameraScreen` & `FolderDetailScreen`)**
    - Opening camera from **Home** lets you choose which available subject folder (or `+ New Subject`) stores each captured photo; opening camera directly inside a **Subject Folder** saves straight into that folder.
-   - Immediately after snapping a slide, add an optional **Topic Title** and **Brief Description / Sticky Note** on the spot (or skip in one tap), toggle **SINGLE** vs **BURST 3×**, pinch/tap **1×–8×** zoom presets & slider (adapting to each device's `3×–8×` camera hardware limits), flip front/rear cameras, or import slide photos cleanly into app-private `app_vault/` storage.
+   - Immediately after snapping a slide, add an optional **Topic Title**, **Brief Description / Sticky Note**, or run offline **90° Rotate & Crop** (`SlideImageEditorSheet`) before saving; toggle **SINGLE** vs **BURST 3×**, pinch/tap **1×–8×** zoom presets & slider (adapting to each device's `3×–8×` camera hardware limits), flip front/rear cameras, or batch-import multiple gallery/screenshot images at once directly into app-private `app_vault/` storage.
    - Auto-selects the current class folder via the **Weekly Timetable Auto-Matcher** (`TimetableScreen`) and schedules weekly class alerts 5 minutes before each lecture.
-3. **5-Minute Study Voice Notes (`VoiceAudioService` + `VoiceNoteBar`)**
+3. **5-Minute Study Voice Notes, Visible OCR Drawer & Quick Slide Share (`SlideViewerScreen` + `VoiceNoteBar`)**
    - Record up to 5 minutes explaining what the professor emphasized: AAC (`.m4a`) on Android & iOS (speaker-routed playback) and Opus/WAV browser blobs on Chrome Web.
-   - Play back with pause/resume position preservation, add/edit Slide Topics & Sticky Notes, and spot audio attachments immediately with the **Voice** badge in `SlideViewerScreen` and `RevisionModeScreen`.
+   - Inspect, **Copy**, **Edit**, or immediately **Re-run OCR** on any slide directly inside `SlideViewerScreen`'s collapsible glass **OCR Text** drawer, refine angles/framing offline with **Crop & Rotate**, or export/share any individual slide via **Quick Share** (`PlatformBridge.shareFile`).
 4. **Sequence, Multi-Select Delete, OCR & Active-Recall Revision (`FolderDetailScreen` + `RevisionModeScreen`)**
    - Drag-and-drop slides into your exam study order inside atomic SQLite transactions, or tap **Select** / long-press slides in List or Grid view to batch-delete multiple slides along with their images and voice memos.
-   - Background ML Kit text recognition (`OcrQueueService`) indexes slide text into SQLite for instant offline prefix search (`VaultSearchScreen`) — automatically using SQLite FTS5 when present and indexed SQLite `LIKE` fallback on Android OEM builds without FTS5.
+   - Background & on-demand ML Kit text recognition (`OcrQueueService`) indexes slide text into SQLite for instant offline prefix search (`VaultSearchScreen`) — automatically using SQLite FTS5 when present and indexed SQLite `LIKE` fallback on Android OEM builds without FTS5.
    - Practice active-recall flashcards (`Pending`, `Revise Again`, `Mastered`) with an optional high-contrast clarity filter.
 5. **Grounded Notes Assistant (`NotesAssistantScreen`)**
    - Add private text notes or parse text-searchable lecture PDFs (`PdfParserService`), then ask subject-scoped questions.
    - Retrieves top passages locally with BM25 scoring (`RagEngine`), displays verifiable passage citations, rejects unsupported questions with a deterministic **No-Answer Gate**, and optionally synthesizes answers using your own **BYOK** key (Gemini, Groq, or local Ollama).
-6. **Offline Portability (`PortabilitySheet`)**
+6. **Streamed Vault Backup, Preview & Replace/Merge Restore (`PortabilitySheet`)**
    - **1-Tap Notes & Slides-to-PDF (`PdfExportService`):** Export any subject's ordered slide sequence, images, study notes, OCR text, and attached documents into an offline `.pdf` study packet.
-   - **Hardened Vault Backup & Restore (`ZipBackupService`):** Export all SQLite tables and `app_vault/` media into a portable `.zip` archive (Keystore/Keychain secrets strictly excluded), and restore cleanly on Android, iOS, or Web sessions.
+   - **Streamed `.zip` Vault Backup & Restore (`ZipBackupService`):** Streams all SQLite tables (including exam dates) and `app_vault/` media directly to disk (up to **750 MB ZIP / 1 GB uncompressed**), 1-tap auto-saves into Android `Downloads/ClassSnap/` via `MediaStore` + Share/Save-to-Drive button + `Last Backup` timestamp, shows a pre-restore preview (`Replace All` vs collision-safe `Merge`), and cleanly refreshes caches & OCR/timetable schedules (Keystore/Keychain secrets strictly excluded).
 
 ---
 
@@ -90,14 +90,14 @@
 
 | Layer | Implementation | Responsibility |
 |---|---|---|
-| **Database & Search** | `sqflite` v2 + auto FTS5/LIKE fallback (`DbHelper`) | App-private `class_snap.db` storing subjects, timetable, slides, notes, RAG chunks, and chat history across all Android OEMs & iOS. |
+| **Database & Search** | `sqflite` v3 + auto FTS5/LIKE fallback (`DbHelper`) | App-private `class_snap.db` storing subjects (with `exam_date`), timetable, slides, notes, RAG chunks, and chat history across all Android OEMs & iOS. |
 | **Permissions & Alerts** | `permission_handler` + `flutter_local_notifications` | Guided Camera, Microphone, Local Storage/Photos, and weekly Timetable lecture reminder alerts on Android & iOS. |
-| **Private Media Vault** | `app_vault/` (`LocalFileService`) + `VoiceAudioService` | Traversal-guarded storage (`subjects/sub_{id}/slides` & `audio`) plus Web session `blob:`/`data:` support. |
-| **On-Device OCR & Search** | `google_mlkit_text_recognition` (`OcrQueueService`) | Sequential background OCR indexing for instant offline slide search. |
+| **Private Media Vault & Native Bridge** | `app_vault/` (`LocalFileService`), `VoiceAudioService` & `PlatformBridge` | Traversal-guarded storage (`subjects/sub_{id}/slides` & `audio`), `MediaStore` `Downloads/ClassSnap/` export, `FileProvider` sharing/APK installer, plus Web `blob:`/`data:` support. |
+| **On-Device OCR, Editor & Search** | `google_mlkit_text_recognition` (`OcrQueueService`) + `SlideImageEditorSheet` | Background & on-demand OCR indexing into SQLite + pure `dart:ui` offline crop & 90° rotation. |
 | **Local RAG Engine** | Pure-Dart BM25 + overlapping chunker (`RagEngine`) | Strictly subject-scoped passage retrieval across notes, PDFs, and slide OCR/notes with deterministic No-Answer Gate. |
 | **Optional BYOK AI** | `flutter_secure_storage` + `ByokAiService` | User-supplied Gemini (`x-goog-api-key` header), Groq, or SSRF-guarded local Ollama inference. |
-| **Portability** | `syncfusion_flutter_pdf` + `archive` | Multi-page subject PDF generation (`PdfExportService`) and Zip-Slip/Zip-Bomb-safe `.zip` export/restore (`ZipBackupService`). |
-| **Release & Update Pipeline** | `AppUpdateService` + GitHub Actions | Semver release checking with HTTPS domain pinning + Android APK & iOS IPA CI (`.github/workflows/release-apk.yml`). |
+| **Portability** | `syncfusion_flutter_pdf` + streamed `archive` (`zip_stream_helper_io`) | Multi-page subject PDF generation (`PdfExportService`) and Zip-Slip/Zip-Bomb-safe streamed `.zip` export, preview & replace/merge restore. |
+| **Release & Resumable Updater** | `AppUpdateService` (`crypto` + HTTP `Range`) + GitHub Actions | Semver checking, `.apk.sha256` integrity verification, resumable partial APK downloads, and native in-place installation. |
 
 ---
 
@@ -107,11 +107,11 @@
 - **Android & iOS OS Hardening:** [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) sets `android:allowBackup="false"`, [network_security_config.xml](android/app/src/main/res/xml/network_security_config.xml) blocks cleartext HTTP across public hosts while allowing loopback-only (`localhost`, `127.0.0.1`, `10.0.2.2`) local Ollama, and iOS [Info.plist](ios/Runner/Info.plist) sets `NSAllowsLocalNetworking` + `ITSAppUsesNonExemptEncryption = false`.
 - **BYOK Isolation & SSRF Defenses:** API keys live strictly in Android Keystore / iOS Keychain via `flutter_secure_storage` and are never included in `.zip` backups (`includesByokSecrets: false`). `ByokAiService.validateOllamaUri` restricts cleartext `http://` to loopback / RFC1918 LAN IPs, Gemini keys travel strictly in the `x-goog-api-key` header, and XML prompt delimiters are escaped against injection.
 - **Hardened PDF Ingestion:** `PdfParserService` verifies `%PDF-` magic bytes, caps input at 10 MB and 250 pages, and strips NUL/control bytes before indexing.
-- **Hardened `.zip` Vault Restore (`ZipBackupService`):**
+- **Hardened Streamed `.zip` Vault Restore (`ZipBackupService`):**
   - Blocks **Zip-Slip** attacks (rejects `..`, `\`, drive prefixes, absolute paths, NUL/control bytes, and symbolic/hard links).
-  - Enforces **Zip-Bomb** ceilings (150 MB input cap, 5,000 max entries, 50 MB per file, 250 MB running decompressed ceiling verified against actual decompressed byte counts).
-  - Validates `manifest.json`, `database.json` schemas, and foreign-key integrity before staging `app_vault/` files and executing an atomic SQLite replacement transaction with directory rollback.
-- **Supply-Chain Verified In-App Updates:** `AppUpdateService.isAllowedReleaseUri` restricts update downloads exclusively to `https://github.com/purshottamrakesh/Class-Snap/` and official GitHub release asset CDN hosts (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`).
+  - Enforces **Zip-Bomb** ceilings (750 MB input cap, 15,000 max entries, 150 MB per file, 64 MB JSON ceiling, 1 GB running decompressed ceiling verified against actual streamed byte counts).
+  - Validates `manifest.json`, `database.json` schemas (`v1–v3`), and foreign-key integrity before showing a pre-restore preview (`Replace All` vs collision-free ID-remapped `Merge`) and executing an atomic SQLite transaction.
+- **Supply-Chain Verified Resumable Updates:** `AppUpdateService` restricts downloads strictly to `https://github.com/purshottamrakesh/Class-Snap/` and official GitHub release asset CDNs (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`), validates verified redirects, checks `PK\x03\x04` ZIP headers + streaming SHA-256 checksums, and installs cleanly through `FileProvider` + canonical path sandbox checks in `MainActivity.kt`.
 
 ---
 
@@ -158,43 +158,46 @@ docs/
 ├── ci/release-apk.yml                   # Synchronized CI workflow copy
 └── screenshots/                         # Showcase PNG screenshots (Dark, Light, Assistant, Portability)
 ios/                                     # iPhone/iPad Runner (SwiftPM, Info.plist permissions, Audio & Files)
-android/                                 # Android Runner (Desugaring, Permissions, Notification receivers, ProGuard)
+android/                                 # Android Runner (`FileProvider`, `REQUEST_INSTALL_PACKAGES`, `MainActivity` channel, ProGuard)
 lib/
 ├── app.dart                             # GoRouter scale-slide navigation & persistent Dark/Light AnimatedTheme
 ├── main.dart                            # App entrypoint & notification initialization
 ├── core/
 │   ├── database/
-│   │   ├── db_helper.dart               # SQLite v2 + auto FTS5/LIKE search fallback & atomic backup transactions
-│   │   └── models/                      # Subject, SlideItem, NoteItem, NoteChunk, ChatMessage, TimetableSlot
+│   │   ├── db_helper.dart               # SQLite v3 + auto FTS5/LIKE search, atomic replace & collision-safe merge
+│   │   └── models/                      # Subject (exam_date), SlideItem, NoteItem, NoteChunk, ChatMessage, TimetableSlot
 │   ├── media/voice_audio_service.dart   # Cross-platform 5-min mic recording (Android/iOS .m4a + Web Opus/WAV)
 │   ├── notifications/notification_service.dart # Weekly class lecture alerts & OS notification channels
 │   ├── permissions/
 │   │   ├── permission_service.dart      # Camera, Mic, Local Storage/Photos & Notifications permission guard
 │   │   └── permissions_sheet.dart       # Guided mobile permission setup & Settings deep-link modal
+│   ├── platform/platform_bridge.dart    # Android MethodChannel bridge (in-place APK install, Downloads, Share)
 │   ├── storage/local_file_service.dart  # App-private app_vault/ manager with path-traversal protection
+│   ├── study/study_streak_service.dart  # Offline daily study streak tracker across capture & revision actions
 │   ├── updates/
-│   │   ├── app_update_service.dart      # Semver GitHub Release checker, APK/IPA asset selector & URL allowlist
-│   │   └── app_update_sheet.dart        # Non-crashing in-app update dialog & GitHub redirect
+│   │   ├── app_update_service.dart      # Semver checker, HTTP Range resumable APK downloader & SHA-256 verifier
+│   │   └── app_update_sheet.dart        # Resumable download progress, permission prompt & one-tap APK installer
 │   ├── widgets/vault_slide_image.dart   # Shared renderer for app_vault files, Web blobs & data URIs
 │   └── theme/                           # Deep Midnight Dark & Daylight Light tokens, BentoGlowCard & motion
 └── features/
-    ├── dashboard/                       # Clean empty-vault start, Desktop Rail, Hero Bento & Frosted Glass Dock
-    ├── camera/                          # Photo-only camera (Single/Burst 3x, 3x-8x Zoom, Flip), import & mic
-    ├── folder_detail/                   # Drag-to-reorder sequence, multi-select batch delete, import & PDF export
+    ├── dashboard/                       # Clean vault start, Exam Countdown badges, Streak, VaultSupportSheet & Dock
+    ├── camera/                          # Photo-only camera (Single/Burst 3x, 3x-8x Zoom, Flip), batch import & edit
+    ├── folder_detail/                   # Drag-to-reorder sequence, multi-select batch delete, multi-import & PDF export
     ├── portability/
     │   ├── services/
     │   │   ├── pdf_export_service.dart  # Offline notes & slides-to-PDF study packet generator
-    │   │   └── zip_backup_service.dart  # Hardened .zip backup & Zip-Slip/Zip-Bomb atomic restore
-    │   └── widgets/portability_sheet.dart # Bento modal sheet for PDF export, ZIP backup/restore & updates
-    ├── slide_viewer/                    # Pinch-zoom PhotoViewGallery, topic/note editor & VoiceNoteBar
-    ├── ocr/services/ocr_queue_service.dart # Background ML Kit OCR queue into SQLite search
+    │   │   ├── zip_backup_service.dart  # Streamed .zip backup, preview & Replace/Merge atomic restore
+    │   │   └── zip_stream_helper_io.dart # Native disk-streamed ZIP reader/writer (750 MB / 1 GB caps)
+    │   └── widgets/portability_sheet.dart # Bento modal sheet for PDF export, 1-tap Downloads backup & restore
+    ├── slide_viewer/                    # PhotoViewGallery, OCR Text drawer (Copy/Edit/Re-run), Quick Share & Crop/Rotate
+    ├── ocr/services/ocr_queue_service.dart # Background & on-demand ML Kit OCR queue into SQLite search
     ├── search/vault_search_screen.dart  # Instant offline slide search across topics, OCR & notes
     ├── timetable/                       # Weekly schedule CRUD, live Auto-Folder Matcher & class alert toggle
     ├── revision/revision_mode_screen.dart # Active-recall Exam Revision Mode with voice memos & clarity filter
     └── assistant/                       # Grounded On-Device RAG chat, PDF parser & encrypted BYOK settings
 test/
 ├── rag_engine_test.dart                 # Chunking, subject scoping, No-Answer, SSRF, FTS/LIKE & Timetable tests
-├── portability_test.dart                # PDF round-trip, Zip-Slip/Zip-Bomb, AppUpdate & Permissions UI tests
+├── portability_test.dart                # PDF, Zip-Slip/Bomb, Range/SHA-256 Updater, Crop/Rotate, Streak & UI tests
 └── widget_test.dart                     # Mobile/Desktop shells, Folder, Assistant, Timetable, Revision & Search
 ```
 
