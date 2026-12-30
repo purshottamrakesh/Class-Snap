@@ -69,17 +69,22 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     File rawPhoto, {
     String topicLabel = '',
     String noteText = '',
+    String tags = '',
+    String sourceUrl = '',
   }) async {
     final relPath = await LocalFileService.instance.saveSlideImage(
       subjectId: arg,
       sourceFile: rawPhoto,
     );
     final nextOrder = await DbHelper.instance.getNextSortOrder(arg);
+    final safeSource = SlideItem.validateSourceUrl(sourceUrl) ?? '';
     final inserted = await DbHelper.instance.insertSlide(
       SlideItem(
         subjectId: arg,
         topicLabel: topicLabel.trim(),
         noteText: noteText.trim(),
+        tags: SlideItem.sanitizeTags(tags),
+        sourceUrl: safeSource,
         imageRelPath: relPath,
         sortOrder: nextOrder,
         capturedAt: DateTime.now().millisecondsSinceEpoch,
@@ -99,6 +104,8 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     String? fileName,
     String topicLabel = '',
     String noteText = '',
+    String tags = '',
+    String sourceUrl = '',
   }) async {
     if (kIsWeb) {
       return addWebImageBytes(
@@ -106,6 +113,8 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
         fileName: fileName,
         topicLabel: topicLabel,
         noteText: noteText,
+        tags: tags,
+        sourceUrl: sourceUrl,
       );
     }
     final ext = (fileName != null && fileName.contains('.'))
@@ -120,11 +129,14 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
       extension: ext,
     );
     final nextOrder = await DbHelper.instance.getNextSortOrder(arg);
+    final safeSource = SlideItem.validateSourceUrl(sourceUrl) ?? '';
     final inserted = await DbHelper.instance.insertSlide(
       SlideItem(
         subjectId: arg,
         topicLabel: cleanLabel,
         noteText: noteText.trim(),
+        tags: SlideItem.sanitizeTags(tags),
+        sourceUrl: safeSource,
         imageRelPath: relPath,
         sortOrder: nextOrder,
         capturedAt: DateTime.now().millisecondsSinceEpoch,
@@ -142,8 +154,11 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     required String imageUrl,
     String topicLabel = '',
     String noteText = '',
+    String tags = '',
+    String sourceUrl = '',
   }) async {
     final nextOrder = _webSlides.length;
+    final safeSource = SlideItem.validateSourceUrl(sourceUrl) ?? '';
     final inserted = SlideItem(
       id: _nextWebSlideId++,
       subjectId: arg,
@@ -151,6 +166,8 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
           ? 'Slide ${nextOrder + 1}'
           : topicLabel.trim(),
       noteText: noteText.trim(),
+      tags: SlideItem.sanitizeTags(tags),
+      sourceUrl: safeSource,
       imageRelPath: imageUrl,
       sortOrder: nextOrder,
       capturedAt: DateTime.now().millisecondsSinceEpoch,
@@ -167,6 +184,8 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     String? fileName,
     String topicLabel = '',
     String noteText = '',
+    String tags = '',
+    String sourceUrl = '',
   }) async {
     final ext = (fileName?.split('.').last ?? 'png').toLowerCase();
     final mime = switch (ext) {
@@ -183,6 +202,8 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
       imageUrl: dataUri,
       topicLabel: cleanLabel,
       noteText: noteText,
+      tags: tags,
+      sourceUrl: sourceUrl,
     );
   }
 
@@ -241,10 +262,17 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
     SlideItem slide, {
     required String topicLabel,
     required String noteText,
+    String? tags,
+    String? sourceUrl,
   }) async {
+    final safeSource = sourceUrl != null
+        ? (SlideItem.validateSourceUrl(sourceUrl) ?? slide.sourceUrl)
+        : slide.sourceUrl;
     final updated = slide.copyWith(
       topicLabel: topicLabel.trim(),
       noteText: noteText.trim(),
+      tags: tags != null ? SlideItem.sanitizeTags(tags) : slide.tags,
+      sourceUrl: safeSource,
     );
     if (kIsWeb) {
       final idx = _webSlides.indexWhere((s) => s.id == slide.id);
@@ -432,7 +460,7 @@ class SlidesBySubjectNotifier extends FamilyAsyncNotifier<List<SlideItem>, int> 
       await refresh();
       return;
     }
-    await DbHelper.instance.deleteSlides(ids.toList());
+    await DbHelper.instance.deleteSlides(ids.toList(), subjectId: arg);
     for (final slide in slides) {
       if (slide.id == null || !ids.contains(slide.id)) continue;
       await LocalFileService.instance.deleteRelativeFile(slide.imageRelPath);

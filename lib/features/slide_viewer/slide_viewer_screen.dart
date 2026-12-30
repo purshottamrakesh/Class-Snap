@@ -8,14 +8,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/database/models/slide_item.dart';
 import '../../core/platform/platform_bridge.dart';
+import '../../core/security/safe_error_formatter.dart';
 import '../../core/storage/local_file_service.dart';
 import '../../core/study/study_streak_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/bento_surface.dart';
+import '../../core/widgets/animated_sliding_segment.dart';
+import '../../core/widgets/slide_clarity_filter.dart';
 import '../../core/widgets/vault_slide_image.dart';
 import '../folder_detail/providers/slides_provider.dart';
 import '../portability/services/pdf_export_service.dart';
@@ -41,18 +46,11 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
   late final PageController _pageController;
   late int _currentIndex;
   bool _drawerExpanded = false;
-  bool _clarityFilter = false;
+  SlideClarityMode _clarityMode = SlideClarityMode.original;
   int _drawerTab = 0; // 0 = Notes & Voice, 1 = OCR Text
   bool _runningOcr = false;
   bool _editingImage = false;
   bool _sharingSlide = false;
-
-  static const ColorFilter _clarityMatrix = ColorFilter.matrix(<double>[
-    1.28, 0, 0, 0, -28,
-    0, 1.28, 0, 0, -28,
-    0, 0, 1.28, 0, -28,
-    0, 0, 0, 1, 0,
-  ]);
 
   @override
   void initState() {
@@ -75,7 +73,12 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
       backgroundColor: Colors.black,
       body: slidesAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        error: (e, _) => Center(
+          child: Text(
+            SafeErrorFormatter.format(e, fallback: 'Could not load slide.'),
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
         data: (slides) {
           if (slides.isEmpty) {
             return Center(
@@ -106,14 +109,8 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                     heroAttributes: PhotoViewHeroAttributes(
                       tag: 'slide_${slide.id ?? idx}',
                     ),
-                    child: ColorFiltered(
-                      colorFilter: _clarityFilter
-                          ? _clarityMatrix
-                          : const ColorFilter.mode(
-                              Colors.transparent,
-                              BlendMode.dst,
-                            ),
-                      child: Center(
+                    child: _clarityMode.apply(
+                      Center(
                         child: Padding(
                           padding: const EdgeInsets.all(16),
                           child: VaultSlideImage(
@@ -145,6 +142,7 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                   child: Row(
                     children: [
                       IconButton(
+                        tooltip: 'Back',
                         icon: const Icon(
                           Icons.arrow_back_ios_new_rounded,
                           color: Colors.white,
@@ -215,22 +213,22 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                             : () => _quickShareSlide(context, currentSlide),
                       ),
                       IconButton(
-                        tooltip: _clarityFilter
-                            ? 'Normal Contrast'
-                            : 'Lecture Clarity Boost',
+                        tooltip: 'Clarity: ${_clarityMode.label}',
                         constraints: const BoxConstraints(
                           minWidth: 36,
                           minHeight: 36,
                         ),
                         padding: EdgeInsets.zero,
                         icon: Icon(
-                          Icons.contrast_rounded,
-                          color: _clarityFilter ? AppColors.cyan : Colors.white,
+                          _clarityMode.icon,
+                          color: _clarityMode != SlideClarityMode.original
+                              ? AppColors.cyan
+                              : Colors.white,
                           size: 19,
                         ),
                         onPressed: () {
                           HapticFeedback.selectionClick();
-                          setState(() => _clarityFilter = !_clarityFilter);
+                          setState(() => _clarityMode = _clarityMode.next);
                         },
                       ),
                       IconButton(
@@ -253,12 +251,36 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                 ),
               ),
 
-              // Bottom Frosted Glass Collapsible Context Sheet
+              // Bottom Thumbnail Scrubber + Frosted Glass Collapsible Context Sheet
               Positioned(
                 left: 12,
                 right: 12,
                 bottom: MediaQuery.paddingOf(context).bottom + 12,
-                child: FrostedGlassPill(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (slides.length > 1 && !_drawerExpanded)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _ThumbnailScrubberStrip(
+                          slides: slides,
+                          activeIndex: safeIdx,
+                          onSelect: (idx) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _currentIndex = idx);
+                            if (AppMotion.reduceMotion(context)) {
+                              _pageController.jumpToPage(idx);
+                            } else {
+                              _pageController.animateToPage(
+                                idx,
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutCubic,
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    FrostedGlassPill(
                   forceDark: true,
                   borderRadius: AppTheme.cardRadius,
                   padding: const EdgeInsets.all(16),
@@ -266,12 +288,19 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _drawerExpanded = !_drawerExpanded);
-                        },
-                        child: Row(
+                      Semantics(
+                        button: true,
+                        expanded: _drawerExpanded,
+                        label: _drawerExpanded
+                            ? 'Collapse slide details drawer'
+                            : 'Expand slide details drawer',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _drawerExpanded = !_drawerExpanded);
+                          },
+                          child: Row(
                           children: [
                             Expanded(
                               child: Text(
@@ -399,6 +428,7 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                                 ),
                               ),
                             IconButton(
+                              tooltip: 'Edit topic and note',
                               visualDensity: VisualDensity.compact,
                               icon: const Icon(
                                 Icons.edit_outlined,
@@ -416,17 +446,55 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                             ),
                           ],
                         ),
+                        ),
                       ),
                       if (_drawerExpanded) ...[
                         const SizedBox(height: 10),
-                        _DrawerTabToggle(
-                          selectedTab: _drawerTab,
-                          hasOcrText: currentSlide.ocrText.isNotEmpty,
-                          ocrStatus: currentSlide.ocrStatus,
-                          onChanged: (tab) {
-                            HapticFeedback.selectionClick();
-                            setState(() => _drawerTab = tab);
-                          },
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+                          ),
+                          child: SingleChildScrollView(
+                            child: Theme(
+                              data: AppTheme.dark,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                        AnimatedSlidingSegment<int>(
+                          forceDark: true,
+                          accent: _drawerTab == 0
+                              ? AppColors.indigo
+                              : AppColors.cyan,
+                          selectedValue: _drawerTab,
+                          onChanged: (tab) => setState(() => _drawerTab = tab),
+                          options: [
+                            const SegmentOption<int>(
+                              value: 0,
+                              label: 'Notes & Voice',
+                              icon: Icons.sticky_note_2_outlined,
+                            ),
+                            SegmentOption<int>(
+                              value: 1,
+                              label: 'OCR Text',
+                              icon: Icons.document_scanner_rounded,
+                              trailingDotLabel: currentSlide.ocrText.isNotEmpty
+                                  ? 'OCR indexed'
+                                  : (currentSlide.ocrStatus == OcrStatus.pending
+                                      ? 'OCR pending'
+                                      : (currentSlide.ocrStatus ==
+                                              OcrStatus.failed
+                                          ? 'OCR failed'
+                                          : 'No OCR text')),
+                              trailingDotColor: currentSlide.ocrText.isNotEmpty
+                                  ? AppColors.cyan
+                                  : (currentSlide.ocrStatus == OcrStatus.pending
+                                      ? Colors.amberAccent
+                                      : (currentSlide.ocrStatus ==
+                                              OcrStatus.failed
+                                          ? AppColors.coral
+                                          : Colors.white38)),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 10),
                         if (_drawerTab == 0) ...[
@@ -474,6 +542,69 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                                 ),
                             ],
                           ),
+                          if (currentSlide.tagList.isNotEmpty ||
+                              currentSlide.hasSourceUrl) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final tag in currentSlide.tagList)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.indigo
+                                          .withValues(alpha: 0.22),
+                                      borderRadius: BorderRadius.circular(
+                                        AppTheme.pillRadius,
+                                      ),
+                                      border: Border.all(
+                                        color: AppColors.indigo
+                                            .withValues(alpha: 0.5),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '#$tag',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                if (currentSlide.hasSourceUrl)
+                                  ActionChip(
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(
+                                      Icons.link_rounded,
+                                      size: 14,
+                                      color: AppColors.cyan,
+                                    ),
+                                    backgroundColor:
+                                        AppColors.cyan.withValues(alpha: 0.16),
+                                    side: BorderSide(
+                                      color:
+                                          AppColors.cyan.withValues(alpha: 0.45),
+                                    ),
+                                    label: const Text(
+                                      'Open Lecture Link',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    onPressed: () => _openSourceUrl(
+                                      context,
+                                      currentSlide.sourceUrl,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           GestureDetector(
                             onTap: () => _editTopicDialog(context, currentSlide),
@@ -490,9 +621,16 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
                         ] else ...[
                           _buildOcrDrawerPanel(context, currentSlide),
                         ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ],
                   ),
+                ),
+                  ],
                 ),
               ),
             ],
@@ -502,22 +640,67 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
     );
   }
 
+  Future<void> _openSourceUrl(BuildContext context, String rawUrl) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final safe = SlideItem.validateSourceUrl(rawUrl);
+    if (safe == null || safe.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Only valid HTTPS lecture links can be opened.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    try {
+      final launched = await launchUrl(
+        Uri.parse(safe),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Could not open lecture link on this device.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            SafeErrorFormatter.format(e, fallback: 'Could not open link.'),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   Future<void> _editTopicDialog(BuildContext context, SlideItem slide) async {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final res = await showDialog<({String topicLabel, String noteText})>(
+    final res = await showDialog<
+        ({String topicLabel, String noteText, String tags, String sourceUrl})>(
       context: context,
       builder: (_) => _EditTopicNoteDialog(
         backgroundColor: bg,
         initialTopic: slide.topicLabel,
         initialNote: slide.noteText,
+        initialTags: slide.tags,
+        initialSourceUrl: slide.sourceUrl,
       ),
     );
     if (res == null || !mounted) return;
-    await ref.read(slidesBySubjectProvider(widget.subjectId).notifier).updateTopicAndNote(
+    await ref
+        .read(slidesBySubjectProvider(widget.subjectId).notifier)
+        .updateTopicAndNote(
           slide,
           topicLabel: res.topicLabel,
           noteText: res.noteText,
+          tags: res.tags,
+          sourceUrl: res.sourceUrl,
         );
     unawaited(StudyStreakService.instance.recordStudyActivity());
   }
@@ -873,7 +1056,10 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.coral),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFBE123C),
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
@@ -889,118 +1075,77 @@ class _SlideViewerScreenState extends ConsumerState<SlideViewerScreen> {
   }
 }
 
-class _DrawerTabToggle extends StatelessWidget {
-  const _DrawerTabToggle({
-    required this.selectedTab,
-    required this.hasOcrText,
-    required this.ocrStatus,
-    required this.onChanged,
+class _ThumbnailScrubberStrip extends StatelessWidget {
+  const _ThumbnailScrubberStrip({
+    required this.slides,
+    required this.activeIndex,
+    required this.onSelect,
   });
 
-  final int selectedTab;
-  final bool hasOcrText;
-  final OcrStatus ocrStatus;
-  final ValueChanged<int> onChanged;
+  final List<SlideItem> slides;
+  final int activeIndex;
+  final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final dotColor = hasOcrText
-        ? AppColors.cyan
-        : (ocrStatus == OcrStatus.pending
-            ? Colors.amberAccent
-            : (ocrStatus == OcrStatus.failed
-                ? AppColors.coral
-                : Colors.white38));
-
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _SegmentButton(
-              label: 'Notes & Voice',
-              selected: selectedTab == 0,
-              accent: AppColors.indigo,
-              onTap: () => onChanged(0),
-            ),
+    final reduced = AppMotion.reduceMotion(context);
+    return SizedBox(
+      height: 54,
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: BoxDecoration(
+            color: AppColors.frostedGlassDark,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
           ),
-          Expanded(
-            child: _SegmentButton(
-              label: 'OCR Text',
-              selected: selectedTab == 1,
-              accent: AppColors.cyan,
-              trailingDotColor: dotColor,
-              onTap: () => onChanged(1),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SegmentButton extends StatelessWidget {
-  const _SegmentButton({
-    required this.label,
-    required this.selected,
-    required this.accent,
-    required this.onTap,
-    this.trailingDotColor,
-  });
-
-  final String label;
-  final bool selected;
-  final Color accent;
-  final VoidCallback onTap;
-  final Color? trailingDotColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
-        decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.24) : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-          border: Border.all(
-            color: selected
-                ? accent.withValues(alpha: 0.65)
-                : Colors.transparent,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: selected ? Colors.white : AppColors.darkTextMuted,
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+          child: ListView.separated(
+            shrinkWrap: true,
+            scrollDirection: Axis.horizontal,
+            itemCount: slides.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (context, idx) {
+              final slide = slides[idx];
+              final isActive = idx == activeIndex;
+              return Semantics(
+                button: true,
+                selected: isActive,
+                excludeSemantics: true,
+                label: 'Jump to slide ${idx + 1}',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => onSelect(idx),
+                  child: AnimatedContainer(
+                    duration: reduced
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    width: isActive ? 48 : 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: isActive
+                            ? AppColors.cyan
+                            : Colors.white.withValues(alpha: 0.18),
+                        width: isActive ? 2 : 1,
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Opacity(
+                        opacity: isActive ? 1.0 : 0.65,
+                        child: VaultSlideImage(
+                          relPath: slide.imageRelPath,
+                          accent: AppColors.indigo,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            if (trailingDotColor != null) ...[
-              const SizedBox(width: 6),
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: trailingDotColor,
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ],
-          ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1012,11 +1157,15 @@ class _EditTopicNoteDialog extends StatefulWidget {
     required this.backgroundColor,
     required this.initialTopic,
     required this.initialNote,
+    this.initialTags = '',
+    this.initialSourceUrl = '',
   });
 
   final Color backgroundColor;
   final String initialTopic;
   final String initialNote;
+  final String initialTags;
+  final String initialSourceUrl;
 
   @override
   State<_EditTopicNoteDialog> createState() => _EditTopicNoteDialogState();
@@ -1025,19 +1174,55 @@ class _EditTopicNoteDialog extends StatefulWidget {
 class _EditTopicNoteDialogState extends State<_EditTopicNoteDialog> {
   late final TextEditingController _topicController;
   late final TextEditingController _noteController;
+  late final TextEditingController _urlController;
+  late final TextEditingController _timestampController;
+  late final Set<String> _selectedTags;
+  String? _urlError;
 
   @override
   void initState() {
     super.initState();
     _topicController = TextEditingController(text: widget.initialTopic);
     _noteController = TextEditingController(text: widget.initialNote);
+    _urlController = TextEditingController(text: widget.initialSourceUrl);
+    _timestampController = TextEditingController();
+    _selectedTags = widget.initialTags
+        .split(',')
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toSet();
   }
 
   @override
   void dispose() {
     _topicController.dispose();
     _noteController.dispose();
+    _urlController.dispose();
+    _timestampController.dispose();
     super.dispose();
+  }
+
+  void _save() {
+    final rawUrl = _urlController.text.trim();
+    final builtUrl = SlideItem.buildTimestampedUrl(
+      rawUrl,
+      _timestampController.text,
+    );
+    if (builtUrl == null) {
+      setState(() {
+        _urlError = 'Enter a valid https:// lecture or YouTube link.';
+      });
+      return;
+    }
+    Navigator.pop(
+      context,
+      (
+        topicLabel: _topicController.text.trim(),
+        noteText: _noteController.text.trim(),
+        tags: SlideItem.sanitizeTags(_selectedTags.join(',')),
+        sourceUrl: builtUrl,
+      ),
+    );
   }
 
   @override
@@ -1048,6 +1233,7 @@ class _EditTopicNoteDialogState extends State<_EditTopicNoteDialog> {
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             TextField(
               controller: _topicController,
@@ -1061,12 +1247,64 @@ class _EditTopicNoteDialogState extends State<_EditTopicNoteDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _noteController,
-              minLines: 3,
-              maxLines: 6,
+              minLines: 2,
+              maxLines: 5,
               decoration: const InputDecoration(
                 labelText: 'Study Hint / Sticky Note',
                 hintText: 'Key formula or professor emphasis...',
                 alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Quick Tags',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final tag in SlideItem.quickTags)
+                  FilterChip(
+                    label: Text(tag, style: const TextStyle(fontSize: 11.5)),
+                    selected: _selectedTags.contains(tag),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (on) {
+                      setState(() {
+                        if (on) {
+                          _selectedTags.add(tag);
+                        } else {
+                          _selectedTags.remove(tag);
+                        }
+                      });
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _urlController,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (_) {
+                if (_urlError != null) setState(() => _urlError = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Lecture / YouTube Link (HTTPS, Optional)',
+                hintText: 'https://youtu.be/...',
+                errorText: _urlError,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _timestampController,
+              keyboardType: TextInputType.datetime,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Timestamp (mm:ss, Optional)',
+                hintText: 'e.g. 12:30',
               ),
             ),
           ],
@@ -1078,13 +1316,7 @@ class _EditTopicNoteDialogState extends State<_EditTopicNoteDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(
-            context,
-            (
-              topicLabel: _topicController.text,
-              noteText: _noteController.text,
-            ),
-          ),
+          onPressed: _save,
           child: const Text('Save'),
         ),
       ],

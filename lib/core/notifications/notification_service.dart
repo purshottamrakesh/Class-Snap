@@ -10,6 +10,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../database/models/subject.dart';
 import '../database/models/timetable_slot.dart';
+import '../updates/app_update_service.dart';
 
 /// Local notification engine for weekly class timetable reminders & alerts
 /// across Android (`POST_NOTIFICATIONS`) and iOS (`UNUserNotificationCenter`).
@@ -25,6 +26,10 @@ class NotificationService {
   static const String _feedbackChannelName = 'App Feedback & Support';
   static const String _feedbackChannelDesc =
       'One-time reminder to share feedback and support Class Snap on GitHub.';
+  static const String _updateChannelId = 'class_snap_updates';
+  static const String _updateChannelName = 'App Updates';
+  static const String _updateChannelDesc =
+      'Heads-up alert when a newer Class Snap release is ready to install.';
   static const String _remindersEnabledKey =
       'class_snap_lecture_reminders_enabled';
   static const String _feedbackScheduledKey =
@@ -33,10 +38,16 @@ class NotificationService {
   static const int _timetableIdBase = 1000;
   static const int _maxTimetableNotifications = 50;
   static const int _feedbackNotificationId = 9002;
+  static const int _updateNotificationId = 9003;
   static const Duration feedbackDelay = Duration(hours: 12);
 
   /// Fires `true` when the user taps the 12-hour feedback/star notification.
   final ValueNotifier<bool> openFeedbackRequested = ValueNotifier<bool>(false);
+
+  /// Fires `true` when the user taps a top-of-screen App Update notification.
+  final ValueNotifier<bool> openUpdateRequested = ValueNotifier<bool>(false);
+
+  String? _lastNotifiedUpdateTag;
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -76,6 +87,8 @@ class NotificationService {
       onDidReceiveNotificationResponse: (response) {
         if (response.payload == 'feedback') {
           openFeedbackRequested.value = true;
+        } else if (response.payload == 'app_update') {
+          openUpdateRequested.value = true;
         }
       },
     );
@@ -99,13 +112,25 @@ class NotificationService {
           importance: Importance.defaultImportance,
         ),
       );
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _updateChannelId,
+          _updateChannelName,
+          description: _updateChannelDesc,
+          importance: Importance.max,
+        ),
+      );
     }
 
     try {
       final launchDetails = await _plugin.getNotificationAppLaunchDetails();
-      if ((launchDetails?.didNotificationLaunchApp ?? false) &&
-          launchDetails?.notificationResponse?.payload == 'feedback') {
-        openFeedbackRequested.value = true;
+      if (launchDetails?.didNotificationLaunchApp ?? false) {
+        final payload = launchDetails?.notificationResponse?.payload;
+        if (payload == 'feedback') {
+          openFeedbackRequested.value = true;
+        } else if (payload == 'app_update') {
+          openUpdateRequested.value = true;
+        }
       }
     } catch (_) {}
 
@@ -308,6 +333,52 @@ class NotificationService {
       await _prefs.write(key: _feedbackScheduledKey, value: 'true');
     } catch (_) {
       // Never crash startup or permission setup if OS rejects background alarms.
+    }
+  }
+
+  NotificationDetails _buildUpdateDetails() {
+    return const NotificationDetails(
+      android: AndroidNotificationDetails(
+        _updateChannelId,
+        _updateChannelName,
+        channelDescription: _updateChannelDesc,
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.status,
+        ticker: 'Class Snap update available',
+        icon: '@mipmap/ic_launcher',
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentBanner: true,
+        presentList: true,
+        presentSound: true,
+        interruptionLevel: InterruptionLevel.timeSensitive,
+      ),
+    );
+  }
+
+  /// Displays a high-priority heads-up notification at the top of the device
+  /// screen when a newer GitHub release is detected (deduplicated per tag).
+  Future<void> showUpdateAvailableNotification(AppReleaseInfo release) async {
+    if (_lastNotifiedUpdateTag == release.tagName) return;
+    _lastNotifiedUpdateTag = release.tagName;
+    if (!_isMobileNative) return;
+    try {
+      final perm = await Permission.notification.status;
+      if (!perm.isGranted && !perm.isProvisional) return;
+
+      await initialize();
+      await _plugin.show(
+        id: _updateNotificationId,
+        title: 'Class Snap ${release.tagName} Update Available',
+        body: 'Tap to update to the latest version safely.',
+        notificationDetails: _buildUpdateDetails(),
+        payload: 'app_update',
+      );
+    } catch (_) {
+      // Never crash if OS suppresses heads-up notifications.
     }
   }
 

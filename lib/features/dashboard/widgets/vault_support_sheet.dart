@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../../../core/feedback/feedback_sheet.dart';
 import '../../../core/permissions/permissions_sheet.dart';
+import '../../../core/security/app_lock_service.dart';
+import '../../../core/security/pin_lock_dialog.dart';
 import '../../../core/study/study_streak_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -54,8 +56,20 @@ class VaultSupportSheet extends StatelessWidget {
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final hostContext = context;
 
-    void popAndRun(VoidCallback? custom, void Function(BuildContext) fallback) {
+    void popAndRun(
+      VoidCallback? custom,
+      void Function(BuildContext) fallback, {
+      bool requiresPin = false,
+      String pinReason = 'Enter your Class Snap PIN to continue.',
+    }) async {
       Navigator.of(hostContext).pop();
+      if (requiresPin && hostContext.mounted) {
+        final ok = await ensurePinVerifiedIfEnabled(
+          hostContext,
+          reason: pinReason,
+        );
+        if (!ok) return;
+      }
       if (custom != null) {
         custom();
       } else if (hostContext.mounted) {
@@ -82,11 +96,18 @@ class VaultSupportSheet extends StatelessWidget {
             ctx,
             initialSubjectId: activeSubjectId,
           ),
+          requiresPin: true,
+          pinReason: 'Enter your PIN to access Vault Backup & Restore.',
         ),
         onOpenUpdates: () => popAndRun(onOpenUpdates, AppUpdateSheet.show),
         onOpenPermissions: () =>
             popAndRun(onOpenPermissions, PermissionsSheet.show),
-        onOpenByok: () => popAndRun(onOpenByok, ByokSettingsSheet.show),
+        onOpenByok: () => popAndRun(
+          onOpenByok,
+          ByokSettingsSheet.show,
+          requiresPin: true,
+          pinReason: 'Enter your PIN to open BYOK AI settings.',
+        ),
         onOpenFeedback: () => popAndRun(onOpenFeedback, FeedbackSheet.show),
       ),
     );
@@ -345,7 +366,108 @@ class VaultSupportSheet extends StatelessWidget {
             ),
             const SizedBox(height: 8),
 
-            // 5. BYOK Provider Status
+            // 5. Privacy Controls: Opt-in App PIN Lock & Screenshot Shield
+            ValueListenableBuilder<bool>(
+              valueListenable: AppLockService.instance.pinEnabled,
+              builder: (context, pinOn, _) {
+                return Material(
+                  color: elev,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.circular(AppTheme.innerTileRadius),
+                    side: BorderSide(color: border),
+                  ),
+                  child: SwitchListTile.adaptive(
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    secondary: Icon(
+                      pinOn ? Icons.lock_rounded : Icons.lock_open_rounded,
+                      color: pinOn ? AppColors.mint : AppColors.indigo,
+                      size: 20,
+                    ),
+                    title: Text(
+                      'App Vault PIN Lock',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      pinOn
+                          ? 'Active · Locks on launch, >60s idle & Backup/BYOK'
+                          : 'Optional salted SHA-256 PIN with 5-try lockout',
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: muted),
+                    ),
+                    value: pinOn,
+                    onChanged: (enable) async {
+                      HapticFeedback.selectionClick();
+                      if (enable) {
+                        await showSetAppPinDialog(context);
+                      } else {
+                        final ok = await ensurePinVerifiedIfEnabled(
+                          context,
+                          reason: 'Enter current PIN to disable Vault Lock.',
+                        );
+                        if (ok) {
+                          await AppLockService.instance.disablePin();
+                        }
+                      }
+                    },
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+
+            ValueListenableBuilder<bool>(
+              valueListenable: AppLockService.instance.secureScreenEnabled,
+              builder: (context, shieldOn, _) {
+                return Material(
+                  color: elev,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.circular(AppTheme.innerTileRadius),
+                    side: BorderSide(color: border),
+                  ),
+                  child: SwitchListTile.adaptive(
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    secondary: Icon(
+                      Icons.phonelink_lock_rounded,
+                      color: shieldOn ? AppColors.mint : AppColors.cyan,
+                      size: 20,
+                    ),
+                    title: Text(
+                      'Screenshot Shield',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      'Blocks Android screenshots & screen recordings (FLAG_SECURE)',
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: muted),
+                    ),
+                    value: shieldOn,
+                    onChanged: (val) async {
+                      HapticFeedback.selectionClick();
+                      await AppLockService.instance.setSecureScreen(val);
+                    },
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+
+            // 6. BYOK Provider Status
             FutureBuilder<ByokSettings>(
               future: _loadByokSettingsSafe(),
               builder: (context, snap) {
@@ -452,21 +574,19 @@ class _HubActionTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
+                        Text(
+                          title,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         ),
-                        if (badgeLabel != null) ...[
-                          const SizedBox(width: 8),
+                        if (badgeLabel != null)
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 7,
@@ -481,14 +601,22 @@ class _HubActionTile extends StatelessWidget {
                               badgeLabel!,
                               style: AppTypography.tabular(
                                 TextStyle(
-                                  color: accent,
+                                  color: Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? accent
+                                      : (accent == AppColors.mint
+                                          ? const Color(0xFF047857)
+                                          : accent == AppColors.cyan
+                                              ? const Color(0xFF0E7490)
+                                              : accent == AppColors.amber
+                                                  ? const Color(0xFFB45309)
+                                                  : const Color(0xFF4F46E5)),
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
                           ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 2),

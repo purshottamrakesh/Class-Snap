@@ -19,7 +19,7 @@ class DbHelper {
   static final DbHelper instance = DbHelper._();
 
   static const _dbName = 'class_snap.db';
-  static const _dbVersion = 3;
+  static const _dbVersion = 4;
   static const _uuid = Uuid();
 
   Database? _db;
@@ -74,6 +74,7 @@ class DbHelper {
         await _createCoreTables(db);
         await _createAssistantCoreTables(db);
         await _ensureSubjectExamDateColumn(db);
+        await _ensureSlideV4Columns(db);
         await _ensureSearchObjects(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
@@ -83,12 +84,16 @@ class DbHelper {
         if (oldVersion < 3) {
           await _ensureSubjectExamDateColumn(db);
         }
+        if (oldVersion < 4) {
+          await _ensureSlideV4Columns(db);
+        }
         await _ensureSearchObjects(db);
       },
       onOpen: (db) async {
         await _createCoreTables(db);
         await _createAssistantCoreTables(db);
         await _ensureSubjectExamDateColumn(db);
+        await _ensureSlideV4Columns(db);
         await _ensureSearchObjects(db);
       },
     );
@@ -129,6 +134,8 @@ class DbHelper {
         revision_status INTEGER DEFAULT 0,
         note_text TEXT DEFAULT '',
         audio_rel_path TEXT,
+        tags TEXT DEFAULT '',
+        source_url TEXT DEFAULT '',
         captured_at INTEGER NOT NULL,
         FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
       );
@@ -144,6 +151,19 @@ class DbHelper {
     final hasExamDate = cols.any((c) => c['name'] == 'exam_date');
     if (!hasExamDate) {
       await db.execute('ALTER TABLE subjects ADD COLUMN exam_date INTEGER;');
+    }
+  }
+
+  Future<void> _ensureSlideV4Columns(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(slides);');
+    final colNames = cols.map((c) => c['name']).toSet();
+    if (!colNames.contains('tags')) {
+      await db.execute("ALTER TABLE slides ADD COLUMN tags TEXT DEFAULT '';");
+    }
+    if (!colNames.contains('source_url')) {
+      await db.execute(
+        "ALTER TABLE slides ADD COLUMN source_url TEXT DEFAULT '';",
+      );
     }
   }
 
@@ -417,26 +437,43 @@ class DbHelper {
     await db.update(
       'slides',
       slide.toMap(),
-      where: 'id = ?',
-      whereArgs: [slide.id],
+      where: 'id = ? AND subject_id = ?',
+      whereArgs: [slide.id, slide.subjectId],
     );
   }
 
-  Future<void> deleteSlide(int slideId) async {
+  Future<void> deleteSlide(int slideId, {int? subjectId}) async {
     final db = await database;
+    if (subjectId != null) {
+      await db.delete(
+        'slides',
+        where: 'id = ? AND subject_id = ?',
+        whereArgs: [slideId, subjectId],
+      );
+      return;
+    }
     await db.delete('slides', where: 'id = ?', whereArgs: [slideId]);
   }
 
-  /// Atomically deletes multiple slides in a single SQLite transaction.
-  /// Associated `fts_slides` rows are cleaned up via `trg_slides_ad`.
-  Future<void> deleteSlides(List<int> slideIds) async {
+  /// Atomically deletes multiple slides in a single SQLite transaction,
+  /// scoped to [subjectId] when supplied. Associated `fts_slides` rows are
+  /// cleaned up via `trg_slides_ad`.
+  Future<void> deleteSlides(List<int> slideIds, {int? subjectId}) async {
     final cleanIds = slideIds.where((id) => id > 0).toSet().toList();
     if (cleanIds.isEmpty) return;
     final db = await database;
     await db.transaction((txn) async {
       final batch = txn.batch();
       for (final id in cleanIds) {
-        batch.delete('slides', where: 'id = ?', whereArgs: [id]);
+        if (subjectId != null) {
+          batch.delete(
+            'slides',
+            where: 'id = ? AND subject_id = ?',
+            whereArgs: [id, subjectId],
+          );
+        } else {
+          batch.delete('slides', where: 'id = ?', whereArgs: [id]);
+        }
       }
       await batch.commit(noResult: true);
     });

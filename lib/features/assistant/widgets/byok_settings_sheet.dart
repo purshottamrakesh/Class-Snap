@@ -188,6 +188,9 @@ class _ByokSettingsSheetState extends ConsumerState<ByokSettingsSheet> {
                 TextField(
                   controller: _keyController,
                   obscureText: _obscureKey,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  autofillHints: const [],
                   decoration: InputDecoration(
                     labelText: _provider == AiProviderType.gemini
                         ? 'Google AI Studio Key (sent via header)'

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/security/safe_error_formatter.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
@@ -201,7 +202,14 @@ class _SlideImageEditorSheetState extends State<SlideImageEditorSheet> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not process slide edit: $e')),
+        SnackBar(
+          content: Text(
+            SafeErrorFormatter.format(
+              e,
+              fallback: 'Could not process slide edit. Please try again.',
+            ),
+          ),
+        ),
       );
     }
   }

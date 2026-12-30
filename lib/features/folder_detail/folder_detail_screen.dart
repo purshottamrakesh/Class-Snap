@@ -11,12 +11,14 @@ import '../../core/database/models/note_item.dart';
 import '../../core/database/models/slide_item.dart';
 import '../../core/database/models/subject.dart';
 import '../../core/permissions/permission_service.dart';
+import '../../core/security/safe_error_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_states.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/bento_surface.dart';
+import '../../core/widgets/animated_sliding_segment.dart';
 import '../../core/widgets/vault_slide_image.dart';
 import '../assistant/providers/assistant_provider.dart';
 import '../dashboard/providers/subjects_provider.dart';
@@ -36,6 +38,7 @@ class FolderDetailScreen extends ConsumerStatefulWidget {
 
 class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
   RevisionStatus? _filterStatus;
+  String? _filterTag;
   bool _gridMode = false;
   bool _exportingPdf = false;
   bool _importingPhoto = false;
@@ -143,7 +146,12 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Could not delete selected slides: $e'),
+          content: Text(
+            SafeErrorFormatter.format(
+              e,
+              fallback: 'Could not delete selected slides.',
+            ),
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -187,7 +195,11 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not import image: $e')),
+        SnackBar(
+          content: Text(
+            SafeErrorFormatter.format(e, fallback: 'Could not import image.'),
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _importingPhoto = false);
@@ -259,7 +271,11 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('PDF export failed: $e')),
+        SnackBar(
+          content: Text(
+            SafeErrorFormatter.format(e, fallback: 'PDF export failed.'),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -286,11 +302,20 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
     final validSlideIds = allSlidesList.map((s) => s.id).whereType<int>().toSet();
     final activeSelectedIds = _selectedSlideIds.intersection(validSlideIds);
     final selectedCount = activeSelectedIds.length;
-    final visibleSlidesForSelection = _filterStatus == null
-        ? allSlidesList
-        : allSlidesList
-            .where((s) => s.revisionStatus == _filterStatus)
-            .toList();
+    bool matchesFilters(SlideItem s) {
+      if (_filterStatus != null && s.revisionStatus != _filterStatus) {
+        return false;
+      }
+      if (_filterTag != null &&
+          !s.tagList
+              .any((t) => t.toLowerCase() == _filterTag!.toLowerCase())) {
+        return false;
+      }
+      return true;
+    }
+
+    final visibleSlidesForSelection =
+        allSlidesList.where(matchesFilters).toList();
     final visibleIds =
         visibleSlidesForSelection.map((s) => s.id).whereType<int>().toSet();
     final allVisibleSelected =
@@ -562,18 +587,22 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
                   icon: Icons.error_outline_rounded,
                   accent: AppColors.coral,
                   title: 'Could not load slides',
-                  subtitle: '$e',
+                  subtitle: SafeErrorFormatter.format(
+                    e,
+                    fallback: 'Please try again.',
+                  ),
                   actionLabel: 'Retry',
                   onAction: () => ref
                       .read(slidesBySubjectProvider(widget.subjectId).notifier)
                       .refresh(),
                 ),
                 data: (allSlides) {
-                  final filtered = _filterStatus == null
-                      ? allSlides
-                      : allSlides
-                          .where((s) => s.revisionStatus == _filterStatus)
-                          .toList();
+                  final filtered = allSlides.where(matchesFilters).toList();
+                  final usedTags = <String>{
+                    for (final s in allSlides)
+                      for (final t in s.tagList) t,
+                    if (_filterTag != null) _filterTag!,
+                  }.toList();
 
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -724,8 +753,12 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
                             _FilterPill(
                               label: 'All (${allSlides.length})',
                               accent: accent,
-                              selected: _filterStatus == null,
-                              onTap: () => setState(() => _filterStatus = null),
+                              selected:
+                                  _filterStatus == null && _filterTag == null,
+                              onTap: () => setState(() {
+                                _filterStatus = null;
+                                _filterTag = null;
+                              }),
                             ),
                             const SizedBox(width: 8),
                             for (final status in RevisionStatus.values) ...[
@@ -733,8 +766,26 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
                                 label: status.label,
                                 accent: accent,
                                 selected: _filterStatus == status,
-                                onTap: () =>
-                                    setState(() => _filterStatus = status),
+                                onTap: () => setState(() {
+                                  _filterStatus = _filterStatus == status
+                                      ? null
+                                      : status;
+                                }),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            for (final tag in usedTags) ...[
+                              _FilterPill(
+                                label: '#$tag',
+                                accent: AppColors.cyan,
+                                selected: _filterTag?.toLowerCase() ==
+                                    tag.toLowerCase(),
+                                onTap: () => setState(() {
+                                  _filterTag = _filterTag?.toLowerCase() ==
+                                          tag.toLowerCase()
+                                      ? null
+                                      : tag;
+                                }),
                               ),
                               const SizedBox(width: 8),
                             ],
@@ -769,7 +820,10 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
                                           extra: widget.subjectId,
                                         );
                                       }
-                                    : () => setState(() => _filterStatus = null),
+                                    : () => setState(() {
+                                          _filterStatus = null;
+                                          _filterTag = null;
+                                        }),
                               )
                             : AnimatedSwitcher(
                                 duration: reduced
@@ -837,6 +891,7 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
                                             HapticFeedback.mediumImpact(),
                                         onReorder: (oldIndex, newIndex) {
                                           if (_filterStatus != null ||
+                                              _filterTag != null ||
                                               _selectionMode) {
                                             return;
                                           }
@@ -879,6 +934,7 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
                                             index: idx,
                                             accent: accent,
                                             canDrag: _filterStatus == null &&
+                                                _filterTag == null &&
                                                 !_selectionMode,
                                             selectionMode: _selectionMode,
                                             selected: selected,
@@ -922,76 +978,17 @@ class _ViewModePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
-
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-        border: Border.all(color: border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _ModeIconChip(
-            icon: Icons.view_agenda_outlined,
-            tooltip: 'Study Order List',
-            selected: !gridMode,
-            accent: accent,
-            muted: muted,
-            onTap: () => onToggle(false),
-          ),
-          _ModeIconChip(
-            icon: Icons.grid_view_rounded,
-            tooltip: 'Grid View',
-            selected: gridMode,
-            accent: accent,
-            muted: muted,
-            onTap: () => onToggle(true),
-          ),
+    return SizedBox(
+      width: 98,
+      child: AnimatedSlidingSegment<bool>(
+        height: 32,
+        accent: accent,
+        selectedValue: gridMode,
+        onChanged: onToggle,
+        options: const [
+          SegmentOption<bool>(value: false, label: 'List'),
+          SegmentOption<bool>(value: true, label: 'Grid'),
         ],
-      ),
-    );
-  }
-}
-
-class _ModeIconChip extends StatelessWidget {
-  const _ModeIconChip({
-    required this.icon,
-    required this.tooltip,
-    required this.selected,
-    required this.accent,
-    required this.muted,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final bool selected;
-  final Color accent;
-  final Color muted;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: SpringTactile(
-        onTap: onTap,
-        focusBorderRadius: AppTheme.pillRadius,
-        child: AnimatedContainer(
-          duration: AppMotion.hoverTransition,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected ? accent.withValues(alpha: 0.18) : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-          ),
-          child: Icon(icon, size: 17, color: selected ? accent : muted),
-        ),
       ),
     );
   }

@@ -17,6 +17,28 @@ class LocalFileService {
 
   Directory? _vaultDir;
 
+  /// Returns the cached vault path synchronously once initialized, preventing
+  /// thumbnail flicker during scroll and route transitions.
+  String? get cachedVaultPath => _vaultDir?.path;
+
+  /// Resolves [relPath] synchronously when `vaultDirectory` is already cached.
+  /// Applies the same traversal guards as [resolveRelativeFile].
+  File? resolveRelativeFileSync(String relPath) {
+    final vaultPath = _vaultDir?.path;
+    if (vaultPath == null) return null;
+    final trimmed = relPath.trim();
+    if (trimmed.isEmpty || p.isAbsolute(trimmed)) return null;
+    final normalizedRel = p.normalize(trimmed);
+    if (normalizedRel == '..' ||
+        normalizedRel.startsWith('..${p.separator}') ||
+        normalizedRel.startsWith('../')) {
+      return null;
+    }
+    final resolvedPath = p.normalize(p.join(vaultPath, normalizedRel));
+    if (!p.isWithin(p.normalize(vaultPath), resolvedPath)) return null;
+    return File(resolvedPath);
+  }
+
   Future<Directory> get vaultDirectory async {
     if (_vaultDir != null) return _vaultDir!;
     final docsDir = await getApplicationDocumentsDirectory();

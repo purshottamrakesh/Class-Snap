@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/database/models/subject.dart';
+import '../../../core/security/safe_error_formatter.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
@@ -91,7 +92,10 @@ class _SubjectPickerSheetState extends ConsumerState<SubjectPickerSheet> {
       if (!mounted) return;
       setState(() {
         _creating = false;
-        _createError = 'Could not save subject: $e';
+        _createError = SafeErrorFormatter.format(
+          e,
+          fallback: 'Could not save subject. Please try again.',
+        );
       });
     }
   }
@@ -142,7 +146,12 @@ class _SubjectPickerSheetState extends ConsumerState<SubjectPickerSheet> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ),
-            error: (e, _) => Text('Error loading subjects: $e'),
+            error: (e, _) => Text(
+              SafeErrorFormatter.format(
+                e,
+                fallback: 'Could not load subjects.',
+              ),
+            ),
             data: (subjects) {
               if (subjects.isEmpty) {
                 return Container(

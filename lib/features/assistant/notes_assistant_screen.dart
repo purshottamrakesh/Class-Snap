@@ -10,6 +10,9 @@ import 'package:go_router/go_router.dart';
 import '../../../core/database/models/note_item.dart';
 import '../../../core/database/models/subject.dart';
 import '../../../core/permissions/permission_service.dart';
+import '../../../core/security/pin_lock_dialog.dart';
+import '../../../core/security/safe_error_formatter.dart';
+import '../../../core/widgets/animated_sliding_segment.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_states.dart';
@@ -233,7 +236,10 @@ class _NotesAssistantScreenState extends ConsumerState<NotesAssistantScreen> {
                                     if (ctx.mounted) {
                                       setModalState(() {
                                         saving = false;
-                                        saveError = 'Could not save note: $e';
+                                        saveError = SafeErrorFormatter.format(
+                                      e,
+                                      fallback: 'Could not save note. Please try again.',
+                                    );
                                       });
                                     }
                                   }
@@ -301,7 +307,12 @@ class _NotesAssistantScreenState extends ConsumerState<NotesAssistantScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('PDF import failed: $e'),
+            content: Text(
+              SafeErrorFormatter.format(
+                e,
+                fallback: 'Could not import PDF. Please verify it is a valid text PDF.',
+              ),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -499,7 +510,14 @@ class _NotesAssistantScreenState extends ConsumerState<NotesAssistantScreen> {
         ),
         actions: [
           SpringTactile(
-            onTap: () => ByokSettingsSheet.show(context),
+            onTap: () async {
+              final ok = await ensurePinVerifiedIfEnabled(
+                context,
+                reason: 'Enter your PIN to access BYOK AI settings.',
+              );
+              if (!ok || !context.mounted) return;
+              await ByokSettingsSheet.show(context);
+            },
             child: Container(
               margin: const EdgeInsets.symmetric(vertical: 10),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -566,11 +584,23 @@ class _NotesAssistantScreenState extends ConsumerState<NotesAssistantScreen> {
                   // Sculpted NotebookLM-style Segmented Pill Switcher
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: _SegmentedPillTabs(
-                      activeIndex: _activeTab,
+                    child: AnimatedSlidingSegment<int>(
                       accent: accent,
+                      height: 42,
+                      selectedValue: _activeTab,
+                      options: const [
+                        SegmentOption<int>(
+                          value: 0,
+                          label: 'Ask Notes',
+                          icon: Icons.auto_awesome_rounded,
+                        ),
+                        SegmentOption<int>(
+                          value: 1,
+                          label: 'Notes & PDFs',
+                          icon: Icons.menu_book_rounded,
+                        ),
+                      ],
                       onChanged: (idx) {
-                        HapticFeedback.selectionClick();
                         setState(() => _activeTab = idx);
                       },
                     ),
@@ -618,7 +648,14 @@ class _NotesAssistantScreenState extends ConsumerState<NotesAssistantScreen> {
         Expanded(
           child: chatAsync.when(
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => Center(child: Text('Error: $e')),
+            error: (e, _) => Center(
+              child: Text(
+                SafeErrorFormatter.format(
+                  e,
+                  fallback: 'Could not load chat messages.',
+                ),
+              ),
+            ),
             data: (messages) {
               if (messages.isEmpty) {
                 final suggestions = <String>[
@@ -944,7 +981,10 @@ class _NotesAssistantScreenState extends ConsumerState<NotesAssistantScreen> {
               icon: Icons.error_outline_rounded,
               accent: AppColors.coral,
               title: 'Could not load notes',
-              subtitle: '$e',
+              subtitle: SafeErrorFormatter.format(
+                e,
+                fallback: 'Please try reopening this subject assistant.',
+              ),
             ),
             data: (notes) {
               if (notes.isEmpty) {
@@ -1039,133 +1079,6 @@ class _NotesAssistantScreenState extends ConsumerState<NotesAssistantScreen> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _SegmentedPillTabs extends StatelessWidget {
-  const _SegmentedPillTabs({
-    required this.activeIndex,
-    required this.accent,
-    required this.onChanged,
-  });
-
-  final int activeIndex;
-  final Color accent;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
-    final primary =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-        border: Border.all(color: border),
-      ),
-      child: Row(
-        children: [
-          _TabPillItem(
-            icon: Icons.auto_awesome_rounded,
-            label: 'Ask Notes',
-            selected: activeIndex == 0,
-            accent: accent,
-            primary: primary,
-            muted: muted,
-            onTap: () => onChanged(0),
-          ),
-          _TabPillItem(
-            icon: Icons.library_books_outlined,
-            label: 'Notes & PDFs',
-            selected: activeIndex == 1,
-            accent: accent,
-            primary: primary,
-            muted: muted,
-            onTap: () => onChanged(1),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TabPillItem extends StatefulWidget {
-  const _TabPillItem({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.accent,
-    required this.primary,
-    required this.muted,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final Color accent;
-  final Color primary;
-  final Color muted;
-  final VoidCallback onTap;
-
-  @override
-  State<_TabPillItem> createState() => _TabPillItemState();
-}
-
-class _TabPillItemState extends State<_TabPillItem> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: SpringTactile(
-        onTap: widget.onTap,
-        focusBorderRadius: AppTheme.pillRadius,
-        onHoverChanged: (h) => setState(() => _hovered = h),
-        child: AnimatedContainer(
-          duration: AppMotion.hoverTransition,
-          curve: AppMotion.easeOutCubic,
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? widget.accent.withValues(alpha: 0.18)
-                : (_hovered
-                    ? widget.accent.withValues(alpha: 0.07)
-                    : Colors.transparent),
-            borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-            border: widget.selected
-                ? Border.all(color: widget.accent.withValues(alpha: 0.42))
-                : null,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                widget.icon,
-                size: 16,
-                color: widget.selected ? widget.accent : widget.muted,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight:
-                      widget.selected ? FontWeight.w700 : FontWeight.w500,
-                  color: widget.selected ? widget.primary : widget.muted,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

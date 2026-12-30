@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/database/models/note_item.dart';
 import '../../../core/database/models/slide_item.dart';
 import '../../../core/database/models/subject.dart';
+import '../../../core/security/safe_error_formatter.dart';
 import '../../../core/database/models/timetable_slot.dart';
 import '../../../core/permissions/permissions_sheet.dart';
 import '../../../core/platform/platform_bridge.dart';
@@ -360,7 +361,10 @@ class _PortabilitySheetState extends ConsumerState<PortabilitySheet> {
       setState(() {
         _busy = _BusyAction.none;
         _statusIsError = true;
-        _statusMessage = 'PDF export failed: $e';
+        _statusMessage = SafeErrorFormatter.format(
+          e,
+          fallback: 'PDF export failed. Please try again.',
+        );
       });
     }
   }
@@ -393,7 +397,10 @@ class _PortabilitySheetState extends ConsumerState<PortabilitySheet> {
       setState(() {
         _busy = _BusyAction.none;
         _statusIsError = true;
-        _statusMessage = 'Backup export failed: $e';
+        _statusMessage = SafeErrorFormatter.format(
+          e,
+          fallback: 'Backup export failed. Please check available storage and try again.',
+        );
       });
     }
   }
@@ -499,7 +506,7 @@ class _PortabilitySheetState extends ConsumerState<PortabilitySheet> {
       setState(() {
         _busy = _BusyAction.none;
         _statusIsError = true;
-        _statusMessage = 'Restore blocked: $e';
+        _statusMessage = 'Restore blocked: ${SafeErrorFormatter.format(e, fallback: 'Backup file could not be verified.')}';
       });
     }
   }

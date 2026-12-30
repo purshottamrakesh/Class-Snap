@@ -13,11 +13,13 @@ import '../../core/database/models/slide_item.dart';
 import '../../core/database/models/subject.dart';
 import '../../core/media/voice_audio_service.dart';
 import '../../core/permissions/permission_service.dart';
+import '../../core/security/safe_error_formatter.dart';
 import '../../core/storage/local_file_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/widgets/animated_sliding_segment.dart';
 import '../../core/widgets/vault_slide_image.dart';
 import '../dashboard/providers/subjects_provider.dart';
 import '../dashboard/widgets/subject_picker_sheet.dart';
@@ -250,7 +252,10 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
       if (!mounted) return;
       setState(() {
         _initializing = false;
-        _cameraError = 'Photo camera unavailable or permission denied.\n$e';
+        _cameraError = SafeErrorFormatter.format(
+          e,
+          fallback: 'Photo camera unavailable or permission denied.',
+        );
       });
     }
   }
@@ -354,7 +359,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Photo capture failed: $e')),
+          SnackBar(
+            content: Text(
+              SafeErrorFormatter.format(e, fallback: 'Photo capture failed.'),
+            ),
+          ),
         );
       }
     } finally {
@@ -396,7 +405,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not save slide: $e')),
+            SnackBar(
+              content: Text(
+                SafeErrorFormatter.format(e, fallback: 'Could not save slide.'),
+              ),
+            ),
           );
         }
       }
@@ -413,6 +426,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
     int subjectId, {
     String topicLabel = '',
     String noteText = '',
+    String tags = '',
+    String sourceUrl = '',
   }) async {
     if (kIsWeb) {
       final webSlide = await ref
@@ -421,6 +436,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
             imageUrl: xFile.path,
             topicLabel: topicLabel,
             noteText: noteText,
+            tags: tags,
+            sourceUrl: sourceUrl,
           );
       if (mounted) {
         setState(() {
@@ -439,6 +456,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
           photoFile,
           topicLabel: topicLabel,
           noteText: noteText,
+          tags: tags,
+          sourceUrl: sourceUrl,
         );
     if (mounted) {
       setState(() {
@@ -471,24 +490,34 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
       fixedSubjectName: fixedSubject?.name,
       initialTopic: savedSlide.topicLabel,
       initialNote: savedSlide.noteText,
+      initialTags: savedSlide.tags,
+      initialSourceUrl: savedSlide.sourceUrl,
     );
     if (!mounted || details == null) return;
 
     var workingSlide = savedSlide;
     if (details.topicLabel.isNotEmpty ||
         details.noteText.isNotEmpty ||
+        details.tags.isNotEmpty ||
+        details.sourceUrl.isNotEmpty ||
         savedSlide.topicLabel.isNotEmpty ||
-        savedSlide.noteText.isNotEmpty) {
+        savedSlide.noteText.isNotEmpty ||
+        savedSlide.tags.isNotEmpty ||
+        savedSlide.sourceUrl.isNotEmpty) {
       await ref
           .read(slidesBySubjectProvider(savedSlide.subjectId).notifier)
           .updateTopicAndNote(
             savedSlide,
             topicLabel: details.topicLabel,
             noteText: details.noteText,
+            tags: details.tags,
+            sourceUrl: details.sourceUrl,
           );
       workingSlide = savedSlide.copyWith(
         topicLabel: details.topicLabel,
         noteText: details.noteText,
+        tags: details.tags,
+        sourceUrl: details.sourceUrl,
       );
       if (mounted) {
         setState(() {
@@ -558,6 +587,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
               fileName: 'capture_edited.png',
               topicLabel: details.topicLabel,
               noteText: details.noteText,
+              tags: details.tags,
+              sourceUrl: details.sourceUrl,
             );
         if (mounted) {
           setState(() {
@@ -573,6 +604,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
             chosenId,
             topicLabel: details.topicLabel,
             noteText: details.noteText,
+            tags: details.tags,
+            sourceUrl: details.sourceUrl,
           );
         }
       }
@@ -597,7 +630,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save slide: $e')),
+          SnackBar(
+            content: Text(
+              SafeErrorFormatter.format(e, fallback: 'Could not save slide.'),
+            ),
+          ),
         );
       }
     }
@@ -710,6 +747,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
             fileName: '${base.isEmpty ? 'slide' : base}_edited.png',
             topicLabel: details.topicLabel,
             noteText: details.noteText,
+            tags: details.tags,
+            sourceUrl: details.sourceUrl,
           );
         } else {
           for (final item in importedItems) {
@@ -718,6 +757,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
               fileName: item.name,
               topicLabel: details.topicLabel,
               noteText: details.noteText,
+              tags: details.tags,
+              sourceUrl: details.sourceUrl,
             );
           }
         }
@@ -741,7 +782,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Image import failed: $e')),
+        SnackBar(
+          content: Text(
+            SafeErrorFormatter.format(e, fallback: 'Image import failed.'),
+          ),
+        ),
       );
     }
   }
@@ -775,7 +820,12 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('$e'),
+          content: Text(
+            SafeErrorFormatter.format(
+              e,
+              fallback: 'Could not start voice recording.',
+            ),
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -814,7 +864,9 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Voice note error: $e'),
+            content: Text(
+              SafeErrorFormatter.format(e, fallback: 'Voice note error.'),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1076,134 +1128,125 @@ class _CameraScreenState extends ConsumerState<CameraScreen>
                   icon: Icons.close_rounded,
                   onTap: () => _exitCamera(),
                 ),
-                SpringTactile(
-                  onTap: () async {
-                    final picked = await SubjectPickerSheet.show(
-                      context,
-                      activeSubjectId: activeSubject?.id,
-                    );
-                    if (picked != null && mounted) {
-                      setState(() => _sessionSubjectId = picked.id);
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.frostedGlassDark,
-                      borderRadius:
-                          BorderRadius.circular(AppTheme.pillRadius),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.14),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: SpringTactile(
+                      onTap: () async {
+                        final picked = await SubjectPickerSheet.show(
+                          context,
+                          activeSubjectId: activeSubject?.id,
+                        );
+                        if (picked != null && mounted) {
+                          setState(() => _sessionSubjectId = picked.id);
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                      decoration: BoxDecoration(
+                        color: AppColors.frostedGlassDark,
+                        borderRadius:
+                            BorderRadius.circular(AppTheme.pillRadius),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.14),
+                        ),
                       ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 9,
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: activeSubject != null
-                                ? AppColors.fromHex(activeSubject.colorHex)
-                                : AppColors.indigo,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          activeSubject?.name ?? 'Ask Folder on Save',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13.5,
-                          ),
-                        ),
-                        if (isTimetableMatch) ...[
-                          const SizedBox(width: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
+                            width: 9,
+                            height: 9,
                             decoration: BoxDecoration(
-                              color: AppColors.mint.withValues(alpha: 0.22),
-                              borderRadius:
-                                  BorderRadius.circular(AppTheme.pillRadius),
+                              color: activeSubject != null
+                                  ? AppColors.fromHex(activeSubject.colorHex)
+                                  : AppColors.indigo,
+                              shape: BoxShape.circle,
                             ),
-                            child: const Text(
-                              'AUTO',
-                              style: TextStyle(
-                                color: AppColors.mint,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w800,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              activeSubject?.name ?? 'Ask Folder on Save',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13.5,
                               ),
                             ),
                           ),
+                          if (isTimetableMatch) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.mint.withValues(alpha: 0.22),
+                                borderRadius:
+                                    BorderRadius.circular(AppTheme.pillRadius),
+                              ),
+                              child: const Text(
+                                'AUTO',
+                                style: TextStyle(
+                                  color: AppColors.mint,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            color: Colors.white70,
+                            size: 18,
+                          ),
                         ],
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          color: Colors.white70,
-                          size: 18,
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-                SpringTactile(
-                  onTap: _capturing
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _burstMode = !_burstMode);
-                        },
-                  focusBorderRadius: AppTheme.pillRadius,
-                  semanticLabel: _burstMode
-                      ? 'Burst capture mode (3 slides)'
-                      : 'Single photo mode',
-                  child: AnimatedContainer(
-                    duration: AppMotion.hoverTransition,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _burstMode
-                          ? AppColors.amber.withValues(alpha: 0.24)
-                          : AppColors.frostedGlassDark,
-                      borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-                      border: Border.all(
-                        color: _burstMode
-                            ? AppColors.amber
-                            : Colors.white.withValues(alpha: 0.14),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _burstMode
-                              ? Icons.burst_mode_rounded
-                              : Icons.photo_camera_rounded,
-                          size: 13,
-                          color: _burstMode ? AppColors.amber : Colors.white70,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          _burstMode ? 'BURST 3×' : 'SINGLE',
-                          style: TextStyle(
-                            color: _burstMode
-                                ? AppColors.amber
-                                : Colors.white70,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.8,
+                ),
+                ExcludeFocus(
+                  excluding: _capturing,
+                  child: Semantics(
+                    enabled: !_capturing,
+                    child: IgnorePointer(
+                      ignoring: _capturing,
+                      child: Opacity(
+                        opacity: _capturing ? 0.55 : 1.0,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minWidth: 136,
+                            maxWidth: 158,
+                          ),
+                          child: AnimatedSlidingSegment<bool>(
+                            forceDark: true,
+                            height: 40,
+                            accent:
+                                _burstMode ? AppColors.amber : AppColors.indigo,
+                            selectedValue: _burstMode,
+                            onChanged: (next) =>
+                                setState(() => _burstMode = next),
+                            options: const [
+                              SegmentOption<bool>(
+                                value: false,
+                                label: 'SINGLE',
+                              ),
+                              SegmentOption<bool>(
+                                value: true,
+                                label: 'BURST 3×',
+                              ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -1779,12 +1822,16 @@ class CaptureDetailsResult {
     this.subjectId,
     this.topicLabel = '',
     this.noteText = '',
+    this.tags = '',
+    this.sourceUrl = '',
     this.editedBytes,
   });
 
   final int? subjectId;
   final String topicLabel;
   final String noteText;
+  final String tags;
+  final String sourceUrl;
   final Uint8List? editedBytes;
 }
 
@@ -1802,6 +1849,8 @@ class CaptureDetailsSheet extends ConsumerStatefulWidget {
     this.fixedSubjectName,
     this.initialTopic = '',
     this.initialNote = '',
+    this.initialTags = '',
+    this.initialSourceUrl = '',
   });
 
   final File? previewFile;
@@ -1813,6 +1862,8 @@ class CaptureDetailsSheet extends ConsumerStatefulWidget {
   final String? fixedSubjectName;
   final String initialTopic;
   final String initialNote;
+  final String initialTags;
+  final String initialSourceUrl;
 
   static Future<CaptureDetailsResult?> show(
     BuildContext context, {
@@ -1825,6 +1876,8 @@ class CaptureDetailsSheet extends ConsumerStatefulWidget {
     String? fixedSubjectName,
     String initialTopic = '',
     String initialNote = '',
+    String initialTags = '',
+    String initialSourceUrl = '',
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
@@ -1833,6 +1886,7 @@ class CaptureDetailsSheet extends ConsumerStatefulWidget {
     return showModalBottomSheet<CaptureDetailsResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: bg,
       shape: RoundedRectangleBorder(
         borderRadius: const BorderRadius.vertical(
@@ -1850,6 +1904,8 @@ class CaptureDetailsSheet extends ConsumerStatefulWidget {
         fixedSubjectName: fixedSubjectName,
         initialTopic: initialTopic,
         initialNote: initialNote,
+        initialTags: initialTags,
+        initialSourceUrl: initialSourceUrl,
       ),
     );
   }
@@ -1862,8 +1918,12 @@ class CaptureDetailsSheet extends ConsumerStatefulWidget {
 class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
   late final TextEditingController _topicCtrl;
   late final TextEditingController _noteCtrl;
+  late final TextEditingController _urlCtrl;
+  late final TextEditingController _timestampCtrl;
+  late final Set<String> _selectedTags;
   int? _selectedSubjectId;
   String? _folderError;
+  String? _urlError;
   Uint8List? _editedBytes;
   bool _openingEditor = false;
 
@@ -1872,6 +1932,13 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
     super.initState();
     _topicCtrl = TextEditingController(text: widget.initialTopic);
     _noteCtrl = TextEditingController(text: widget.initialNote);
+    _urlCtrl = TextEditingController(text: widget.initialSourceUrl);
+    _timestampCtrl = TextEditingController();
+    _selectedTags = widget.initialTags
+        .split(',')
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toSet();
     _selectedSubjectId = widget.initialSubjectId;
   }
 
@@ -1879,6 +1946,8 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
   void dispose() {
     _topicCtrl.dispose();
     _noteCtrl.dispose();
+    _urlCtrl.dispose();
+    _timestampCtrl.dispose();
     super.dispose();
   }
 
@@ -2008,12 +2077,24 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
       });
       return;
     }
+    final builtUrl = SlideItem.buildTimestampedUrl(
+      _urlCtrl.text.trim(),
+      _timestampCtrl.text,
+    );
+    if (builtUrl == null) {
+      setState(() {
+        _urlError = 'Enter a valid https:// lecture or YouTube link.';
+      });
+      return;
+    }
     HapticFeedback.mediumImpact();
     Navigator.of(context).pop(
       CaptureDetailsResult(
         subjectId: _selectedSubjectId ?? widget.initialSubjectId,
         topicLabel: _topicCtrl.text.trim(),
         noteText: _noteCtrl.text.trim(),
+        tags: SlideItem.sanitizeTags(_selectedTags.join(',')),
+        sourceUrl: builtUrl,
         editedBytes: _editedBytes,
       ),
     );
@@ -2117,10 +2198,13 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
                       builder: (context) {
                         final selected = subject.id == _selectedSubjectId;
                         final accent = AppColors.fromHex(subject.colorHex);
+                        final selectedFg = accent.computeLuminance() > 0.35
+                            ? Colors.black
+                            : Colors.white;
                         return ChoiceChip(
                           selected: selected,
                           showCheckmark: true,
-                          checkmarkColor: Colors.white,
+                          checkmarkColor: selectedFg,
                           selectedColor: accent,
                           backgroundColor: elev,
                           side: BorderSide(
@@ -2140,7 +2224,7 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
                             subject.name,
                             style: TextStyle(
                               color: selected
-                                  ? Colors.white
+                                  ? selectedFg
                                   : (isDark
                                       ? AppColors.darkTextPrimary
                                       : AppColors.lightTextPrimary),
@@ -2159,17 +2243,23 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
                       },
                     ),
                   ActionChip(
-                    avatar: const Icon(
+                    avatar: Icon(
                       Icons.add_rounded,
                       size: 16,
-                      color: AppColors.indigo,
+                      color: isDark
+                          ? AppColors.indigo
+                          : const Color(0xFF4F46E5),
                     ),
                     backgroundColor: elev,
-                    side: BorderSide(color: AppColors.indigo.withValues(alpha: 0.4)),
-                    label: const Text(
+                    side: BorderSide(
+                      color: AppColors.indigo.withValues(alpha: 0.4),
+                    ),
+                    label: Text(
                       'New Subject',
                       style: TextStyle(
-                        color: AppColors.indigo,
+                        color: isDark
+                            ? AppColors.indigo
+                            : const Color(0xFF4F46E5),
                         fontWeight: FontWeight.w700,
                         fontSize: 12.5,
                       ),
@@ -2180,12 +2270,18 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
               ),
               if (_folderError != null) ...[
                 const SizedBox(height: 6),
-                Text(
-                  _folderError!,
-                  style: const TextStyle(
-                    color: AppColors.coral,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  child: Text(
+                    _folderError!,
+                    style: TextStyle(
+                      color: isDark
+                          ? AppColors.coral
+                          : const Color(0xFFBE123C),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -2226,6 +2322,88 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+            Text(
+              'Quick Tags (Optional)',
+              style: Theme.of(context)
+                  .textTheme
+                  .labelMedium
+                  ?.copyWith(color: muted),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final tag in SlideItem.quickTags)
+                  FilterChip(
+                    label: Text(tag, style: const TextStyle(fontSize: 12)),
+                    selected: _selectedTags.contains(tag),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (on) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        if (on) {
+                          _selectedTags.add(tag);
+                        } else {
+                          _selectedTags.remove(tag);
+                        }
+                      });
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _urlCtrl,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    onChanged: (_) {
+                      if (_urlError != null) setState(() => _urlError = null);
+                    },
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.link_rounded, size: 18),
+                      labelText: 'Lecture Link (HTTPS)',
+                      hintText: 'https://youtu.be/...',
+                      errorText: _urlError,
+                      filled: true,
+                      fillColor: elev,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          AppTheme.innerTileRadius,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _timestampCtrl,
+                    keyboardType: TextInputType.datetime,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      labelText: 'Time (mm:ss)',
+                      hintText: '12:30',
+                      filled: true,
+                      fillColor: elev,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          AppTheme.innerTileRadius,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 18),
             Row(
               children: [
@@ -2239,6 +2417,10 @@ class _CaptureDetailsSheetState extends ConsumerState<CaptureDetailsSheet> {
                 Expanded(
                   flex: 2,
                   child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                    ),
                     onPressed: _submit,
                     icon: const Icon(Icons.check_rounded, size: 18),
                     label: Text(

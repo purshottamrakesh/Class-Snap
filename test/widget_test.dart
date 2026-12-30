@@ -179,7 +179,7 @@ void main() {
     expect(find.text('Operating Systems'), findsOneWidget);
     expect(find.text('Deadlock Prevention'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.grid_view_rounded));
+    await tester.tap(find.text('Grid'));
     await tester.pumpAndSettle();
     expect(find.text('01'), findsOneWidget);
   });

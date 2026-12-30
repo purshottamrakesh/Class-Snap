@@ -9,8 +9,10 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/database/db_helper.dart';
+import '../../../core/database/models/slide_item.dart';
 import '../../../core/permissions/permission_service.dart';
 import '../../../core/platform/platform_bridge.dart';
+import '../../../core/security/safe_error_formatter.dart';
 import '../../../core/storage/local_file_service.dart';
 import '../../../core/study/study_streak_service.dart';
 import 'pdf_export_service.dart';
@@ -151,7 +153,7 @@ class ZipBackupService {
   ZipBackupService._();
 
   static const int currentFormatVersion = 1;
-  static const int supportedSchemaVersion = 3;
+  static const int supportedSchemaVersion = 4;
 
   static const int defaultMaxZipInputBytes = 750 * 1024 * 1024; // 750 MB
   static const int defaultMaxJsonEntryBytes = 64 * 1024 * 1024; // 64 MB
@@ -376,7 +378,12 @@ class ZipBackupService {
     } on FormatException {
       rethrow;
     } catch (e) {
-      throw FormatException('Invalid or corrupted ZIP backup: $e');
+      throw FormatException(
+        SafeErrorFormatter.format(
+          e,
+          fallback: 'Invalid or corrupted ZIP backup.',
+        ),
+      );
     }
 
     if (archive.length > maxArchiveEntries) {
@@ -602,6 +609,14 @@ class ZipBackupService {
               rawAudio,
               fieldName: 'slides.audio_rel_path',
             );
+      final cleanTags = SlideItem.sanitizeTags(optStr(row, 'tags') ?? '');
+      final rawSourceUrl = optStr(row, 'source_url') ?? '';
+      final validatedSourceUrl = SlideItem.validateSourceUrl(rawSourceUrl);
+      if (validatedSourceUrl == null) {
+        throw FormatException(
+          'Slide $id contains an invalid source link (HTTPS required).',
+        );
+      }
 
       slidesOut.add({
         'id': id,
@@ -614,6 +629,8 @@ class ZipBackupService {
         'revision_status': (optInt(row, 'revision_status') ?? 0).clamp(0, 2),
         'note_text': optStr(row, 'note_text') ?? '',
         'audio_rel_path': audioRelPath,
+        'tags': cleanTags,
+        'source_url': validatedSourceUrl,
         'captured_at': reqInt(row, 'captured_at'),
       });
     }

@@ -513,22 +513,22 @@ void main() {
       final requiredClient = MockClient((_) async {
         return http.Response(
           jsonEncode({
-            'tag_name': 'v1.4.0',
-            'name': 'Class Snap v1.4.0',
+            'tag_name': 'v1.5.0',
+            'name': 'Class Snap v1.5.0',
             'html_url':
-                'https://github.com/purshottamrakesh/Class-Snap/releases/tag/v1.4.0',
+                'https://github.com/purshottamrakesh/Class-Snap/releases/tag/v1.5.0',
             'body':
-                'Added new export tools.\n<!-- class_snap_meta:{"min_version":"1.4.0","required":true,"billing_available":true} -->',
+                'Added new export tools.\n<!-- class_snap_meta:{"min_version":"1.5.0","required":true,"billing_available":true} -->',
             'assets': [
               {
-                'name': 'Class-Snap-v1.4.0.apk',
+                'name': 'Class-Snap-v1.5.0.apk',
                 'browser_download_url':
-                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0.apk',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.5.0/Class-Snap-v1.5.0.apk',
               },
               {
-                'name': 'Class-Snap-v1.4.0-iOS-unsigned.ipa',
+                'name': 'Class-Snap-v1.5.0-iOS-unsigned.ipa',
                 'browser_download_url':
-                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.4.0/Class-Snap-v1.4.0-iOS-unsigned.ipa',
+                    'https://github.com/purshottamrakesh/Class-Snap/releases/download/v1.5.0/Class-Snap-v1.5.0-iOS-unsigned.ipa',
               },
             ],
           }),
@@ -543,11 +543,11 @@ void main() {
       expect(requiredRes.release?.billingAvailable, isTrue);
       expect(
         requiredRes.release?.apkDownloadUri.toString(),
-        contains('Class-Snap-v1.4.0.apk'),
+        contains('Class-Snap-v1.5.0.apk'),
       );
       expect(
         requiredRes.release?.ipaDownloadUri.toString(),
-        contains('Class-Snap-v1.4.0-iOS-unsigned.ipa'),
+        contains('Class-Snap-v1.5.0-iOS-unsigned.ipa'),
       );
 
       final notFoundClient = MockClient((_) async => http.Response('{}', 404));
@@ -640,9 +640,10 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.text('SINGLE'), findsOneWidget);
-      expect(find.text('BURST 3×'), findsNothing);
+      expect(find.text('BURST 3×'), findsOneWidget);
+      expect(find.text('3×'), findsNothing);
 
-      await tester.tap(find.text('SINGLE'));
+      await tester.tap(find.text('BURST 3×'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
 

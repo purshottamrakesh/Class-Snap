@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../platform/platform_bridge.dart';
+import '../security/safe_error_formatter.dart';
 
 class AppReleaseInfo {
   const AppReleaseInfo({
@@ -183,8 +184,8 @@ class AppUpdateService {
   AppUpdateService._();
   static final AppUpdateService instance = AppUpdateService._();
 
-  static const String currentVersion = '1.3.0';
-  static const int currentBuild = 7;
+  static const String currentVersion = '1.4.0';
+  static const int currentBuild = 8;
   static const String repoOwner = 'purshottamrakesh';
   static const String repoName = 'Class-Snap';
 
@@ -601,7 +602,10 @@ class AppUpdateService {
       } catch (e) {
         if (attempt == 2) {
           throw _RetryableTransferException(
-            'Could not verify release checksum: $e',
+            SafeErrorFormatter.format(
+              e,
+              fallback: 'Could not verify release checksum. Please check your connection.',
+            ),
           );
         }
         await Future<void>.delayed(Duration(milliseconds: 600 * (attempt + 1)));
@@ -728,7 +732,7 @@ class AppUpdateService {
     final finalFile = File(p.join(updatesDir.path, fileName));
     final partFile = File(p.join(updatesDir.path, '$fileName.part'));
     final ownsClient = client == null;
-    final httpClient = client ?? http.Client();
+    var httpClient = client ?? http.Client();
     _activeDownloadClient = httpClient;
 
     try {
@@ -970,8 +974,12 @@ class AppUpdateService {
             return null;
           }
           if (attempt >= maxRetries) {
+            final safeReason = SafeErrorFormatter.format(
+              err,
+              fallback: 'network interrupted',
+            );
             throw _RetryableTransferException(
-              'Connection dropped ($err). Your progress is saved — tap Resume Download.',
+              'Connection dropped ($safeReason). Your progress is saved — tap Resume Download.',
             );
           }
           attempt += 1;
@@ -991,6 +999,15 @@ class AppUpdateService {
               (retryBaseDelay.inMilliseconds * (1 << (attempt - 1)))
                   .clamp(250, 8000);
           await Future<void>.delayed(Duration(milliseconds: waitMs));
+          // Refresh owned HTTP client after a drop so Wi-Fi <-> cellular
+          // switches never reuse stale sockets bound to the previous network.
+          if (ownsClient && !_cancelRequested && !_pauseRequested) {
+            try {
+              httpClient.close();
+            } catch (_) {}
+            httpClient = http.Client();
+            _activeDownloadClient = httpClient;
+          }
         }
       }
 

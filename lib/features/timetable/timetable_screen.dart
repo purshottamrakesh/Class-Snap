@@ -6,6 +6,7 @@ import '../../core/database/models/subject.dart';
 import '../../core/database/models/timetable_slot.dart';
 import '../../core/notifications/notification_service.dart';
 import '../../core/permissions/permission_service.dart';
+import '../../core/security/safe_error_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_states.dart';
@@ -253,7 +254,10 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen> {
                                 if (ctx.mounted) {
                                   setModalState(() {
                                     saving = false;
-                                    errorMsg = 'Could not save slot: $e';
+                                    errorMsg = SafeErrorFormatter.format(
+                                      e,
+                                      fallback: 'Could not save class slot. Please try again.',
+                                    );
                                   });
                                 }
                               }
@@ -521,7 +525,10 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen> {
                     icon: Icons.error_outline_rounded,
                     accent: AppColors.coral,
                     title: 'Could not load timetable',
-                    subtitle: '$e',
+                    subtitle: SafeErrorFormatter.format(
+                      e,
+                      fallback: 'Please try reopening the timetable.',
+                    ),
                   ),
                   data: (allSlots) {
                     final daySlots = allSlots

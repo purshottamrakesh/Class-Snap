@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:record/record.dart';
 import '../../../core/database/models/slide_item.dart';
 import '../../../core/media/voice_audio_service.dart';
+import '../../../core/security/safe_error_formatter.dart';
 import '../../../core/storage/local_file_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_motion.dart';
@@ -112,7 +113,12 @@ class _VoiceNoteBarState extends State<VoiceNoteBar> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('$e'),
+          content: Text(
+            SafeErrorFormatter.format(
+              e,
+              fallback: 'Could not start voice recording. Check mic permission.',
+            ),
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -152,7 +158,12 @@ class _VoiceNoteBarState extends State<VoiceNoteBar> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Could not finalize recording: $e'),
+            content: Text(
+              SafeErrorFormatter.format(
+                e,
+                fallback: 'Could not finalize voice recording.',
+              ),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -248,7 +259,12 @@ class _VoiceNoteBarState extends State<VoiceNoteBar> {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Playback error: $err'),
+              content: Text(
+                SafeErrorFormatter.format(
+                  err,
+                  fallback: 'Unable to play voice note.',
+                ),
+              ),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -258,7 +274,12 @@ class _VoiceNoteBarState extends State<VoiceNoteBar> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Unable to play voice note: $e'),
+          content: Text(
+            SafeErrorFormatter.format(
+              e,
+              fallback: 'Unable to play voice note.',
+            ),
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );

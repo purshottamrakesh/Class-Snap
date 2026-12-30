@@ -42,12 +42,12 @@
 
 ### Android APK (Any Device)
 1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest).
-2. Download `Class-Snap-v1.3.0.apk` (universal release-signed APK for `armeabi-v7a`, `arm64-v8a`, and `x86_64`, plus `.sha256` verification file).
-3. Allow **Install unknown apps** once (`REQUEST_INSTALL_PACKAGES`) and install. *(Upgrading from `v1.2.2+`? Tap **Download** right inside **Vault & Support → App Updates** to stream the update with automatic pause/resume, SHA-256 verification, and in-place installation without losing data — or export **Backup → Export Vault (.zip)** first when migrating from older previews.)*
+2. Download `Class-Snap-v1.4.0.apk` (universal release-signed APK for `armeabi-v7a`, `arm64-v8a`, and `x86_64`, plus `.sha256` verification file).
+3. Allow **Install unknown apps** once (`REQUEST_INSTALL_PACKAGES`) and install. *(Upgrading from `v1.2.2+`? Tap the **top-of-screen update notification pill** or **Vault & Support → App Updates** to stream the update with automatic Wi-Fi/mobile network-switch resume, SHA-256 verification, and in-place installation without losing data — or export **Backup → Export Vault (.zip)** first when migrating from older previews.)*
 4. On first launch, tap **Allow All Permissions** in the setup sheet (or grant individually) for **Camera**, **Microphone (Voice Notes)**, **Local Storage / Photos**, and **Lecture Notifications**.
 
 ### iPhone / iPad (iOS Variant)
-1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest) and download `Class-Snap-v1.3.0-iOS-unsigned.ipa` to sideload via **AltStore**, **SideStore**, or **Sideloadly**, OR build directly from source on macOS (`ios/` configured for iOS 15.0+ Swift Package Manager):
+1. Open [**GitHub Releases (Latest)**](https://github.com/purshottamrakesh/Class-Snap/releases/latest) and download `Class-Snap-v1.4.0-iOS-unsigned.ipa` to sideload via **AltStore**, **SideStore**, or **Sideloadly**, OR build directly from source on macOS (`ios/` configured for iOS 15.0+ Swift Package Manager):
    ```bash
    flutter config --enable-swift-package-manager
    flutter pub get

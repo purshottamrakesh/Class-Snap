@@ -63,6 +63,44 @@ class ByokAiService {
   static const _kOllamaModel = 'class_snap_ollama_model';
 
   ByokSettings _webMemorySettings = const ByokSettings();
+  DateTime? _lastQueryAt;
+  static const Duration minQueryCooldown = Duration(milliseconds: 1500);
+
+  /// Exposed for unit testing per-session query throttling.
+  @visibleForTesting
+  static bool isRateLimited({
+    required DateTime? lastQueryAt,
+    required DateTime now,
+    Duration cooldown = minQueryCooldown,
+  }) {
+    if (lastQueryAt == null) return false;
+    return now.difference(lastQueryAt) < cooldown;
+  }
+
+  /// Safely extracts text from Gemini JSON payloads without crashing on empty
+  /// `candidates`, blocked prompts, or missing `parts`.
+  @visibleForTesting
+  static String? parseGeminiCandidateText(Map<String, dynamic> data) {
+    final candidates = data['candidates'];
+    if (candidates is! List || candidates.isEmpty) return null;
+    final first = candidates.first;
+    if (first is! Map) return null;
+    final content = first['content'];
+    if (content is! Map) return null;
+    final parts = content['parts'];
+    if (parts is! List || parts.isEmpty) return null;
+    final firstPart = parts.first;
+    if (firstPart is! Map) return null;
+    final text = firstPart['text'];
+    if (text is! String) return null;
+    final trimmed = text.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  @visibleForTesting
+  void resetRateLimitForTesting() {
+    _lastQueryAt = null;
+  }
 
   /// Validates an Ollama endpoint to block SSRF / non-HTTP schemes and prevent
   /// sending course notes over cleartext HTTP to public internet hosts.
@@ -171,6 +209,16 @@ class ByokAiService {
       return (text: extractiveFallback, modelRefused: false);
     }
 
+    final now = DateTime.now();
+    if (isRateLimited(lastQueryAt: _lastQueryAt, now: now)) {
+      return (
+        text:
+            '$extractiveFallback\n\n_(Please wait a moment before sending another AI request — showing verified local passages.)_',
+        modelRefused: false,
+      );
+    }
+    _lastQueryAt = now;
+
     const systemPrompt =
         'You are a strict Campus Study Assistant. Answer the student question '
         'ONLY using facts inside the <passage> blocks provided in the user message. '
@@ -275,12 +323,11 @@ class ByokAiService {
       throw Exception('Gemini HTTP ${res.statusCode}');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
-    final candidates = data['candidates'] as List<dynamic>?;
-    final text = candidates?.first['content']['parts'][0]['text'] as String?;
-    if (text == null || text.trim().isEmpty) {
+    final text = parseGeminiCandidateText(data);
+    if (text == null) {
       throw Exception('Empty Gemini reply');
     }
-    return text.trim();
+    return text;
   }
 
   Future<String> _callGroq({

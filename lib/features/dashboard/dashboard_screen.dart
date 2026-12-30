@@ -11,6 +11,9 @@ import '../../core/feedback/feedback_sheet.dart';
 import '../../core/notifications/notification_service.dart';
 import '../../core/permissions/permission_service.dart';
 import '../../core/permissions/permissions_sheet.dart';
+import '../../core/security/app_lock_service.dart';
+import '../../core/security/pin_lock_dialog.dart';
+import '../../core/security/safe_error_formatter.dart';
 import '../../core/study/study_streak_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
@@ -41,8 +44,19 @@ class DashboardScreen extends ConsumerStatefulWidget {
   ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
 }
 
+enum SubjectSortMode {
+  recent('Recent'),
+  examSoonest('Exam Soonest'),
+  progress('Progress');
+
+  const SubjectSortMode(this.label);
+  final String label;
+}
+
 class _DashboardScreenState extends ConsumerState<DashboardScreen>
     with WidgetsBindingObserver {
+  SubjectSortMode _sortMode = SubjectSortMode.recent;
+
   @override
   void initState() {
     super.initState();
@@ -52,6 +66,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     unawaited(StudyStreakService.instance.loadIfNeeded());
     unawaited(ZipBackupService.loadLastBackupMetadata());
+    unawaited(AppLockService.instance.loadIfNeeded());
     WidgetsBinding.instance.addPostFrameCallback((_) => _runPostFrameSetup());
   }
 
@@ -107,8 +122,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final res = await AppUpdateService.instance.checkOncePerSession(
       forceOnResume: fromResume,
     );
-    if (!mounted || res == null || !res.hasUpdate) return;
-    await AppUpdateSheet.show(context, initialResult: res);
+    if (!mounted || res == null || !res.hasUpdate || res.release == null) {
+      return;
+    }
+    unawaited(
+      NotificationService.instance.showUpdateAvailableNotification(
+        res.release!,
+      ),
+    );
   }
 
   @override
@@ -237,11 +258,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                           context,
                                           activeSubjectId: selectedId,
                                         ),
-                                        onOpenPortability: () =>
-                                            PortabilitySheet.show(
-                                          context,
-                                          initialSubjectId: activeSubject?.id,
-                                        ),
+                                        onOpenPortability: () async {
+                                          final ok =
+                                              await ensurePinVerifiedIfEnabled(
+                                            context,
+                                            reason:
+                                                'Verify PIN to access Backup & Restore',
+                                          );
+                                          if (!ok || !context.mounted) return;
+                                          PortabilitySheet.show(
+                                            context,
+                                            initialSubjectId: activeSubject?.id,
+                                          );
+                                        },
                                       )
                                     : _MobileHeader(
                                         isDark: isDark,
@@ -271,8 +300,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                           HapticFeedback.selectionClick();
                                           context.push('/timetable');
                                         },
-                                        onOpenByok: () {
+                                        onOpenByok: () async {
                                           HapticFeedback.selectionClick();
+                                          final ok =
+                                              await ensurePinVerifiedIfEnabled(
+                                            context,
+                                            reason:
+                                                'Verify PIN to open BYOK AI Settings',
+                                          );
+                                          if (!ok || !context.mounted) return;
                                           ByokSettingsSheet.show(context);
                                         },
                                       ),
@@ -438,12 +474,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                               overallPercent: overallPercent,
                                               onOpenTimetable: () =>
                                                   context.push('/timetable'),
-                                              onOpenPortability: () =>
-                                                  PortabilitySheet.show(
-                                                context,
-                                                initialSubjectId:
-                                                    activeSubject.id,
-                                              ),
+                                              onOpenPortability: () async {
+                                                final ok =
+                                                    await ensurePinVerifiedIfEnabled(
+                                                  context,
+                                                  reason:
+                                                      'Verify PIN to access Backup & Restore',
+                                                );
+                                                if (!ok || !context.mounted) {
+                                                  return;
+                                                }
+                                                PortabilitySheet.show(
+                                                  context,
+                                                  initialSubjectId:
+                                                      activeSubject.id,
+                                                );
+                                              },
                                               onOpenVaultSupport: () =>
                                                   VaultSupportSheet.show(
                                                 context,
@@ -476,36 +522,78 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                 ),
                               ),
 
-                            // Section Title Row
+                            // Section Title Row + Subject Sort Chips
                             if (subjectsList.isNotEmpty)
                               SliverToBoxAdapter(
                                 child: Padding(
                                   padding:
                                       const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Flexible(
-                                        child: Text(
-                                          'Your Subjects',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium,
-                                        ),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              'Your Subjects',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleMedium,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              'Tap to open · Hold to edit',
+                                              overflow: TextOverflow.ellipsis,
+                                              textAlign: TextAlign.end,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                          'Tap to open · Hold to edit',
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.end,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall,
+                                      if (subjectsList.length > 1) ...[
+                                        const SizedBox(height: 8),
+                                        SingleChildScrollView(
+                                          scrollDirection: Axis.horizontal,
+                                          child: Row(
+                                            children: [
+                                              for (final mode
+                                                  in SubjectSortMode.values)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                    right: 6,
+                                                  ),
+                                                  child: ChoiceChip(
+                                                    label: Text(
+                                                      mode.label,
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                      ),
+                                                    ),
+                                                    selected: _sortMode == mode,
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    onSelected: (_) {
+                                                      HapticFeedback
+                                                          .selectionClick();
+                                                      setState(
+                                                        () => _sortMode = mode,
+                                                      );
+                                                    },
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -529,7 +617,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                   icon: Icons.error_outline_rounded,
                                   accent: AppColors.coral,
                                   title: 'Could not load vault',
-                                  subtitle: '$e',
+                                  subtitle: SafeErrorFormatter.format(
+                                    e,
+                                    fallback: 'Unable to load your vault. Please retry.',
+                                  ),
                                   actionLabel: 'Retry',
                                   onAction: () => ref
                                       .read(subjectsProvider.notifier)
@@ -559,10 +650,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                           runSpacing: 4,
                                           children: [
                                             TextButton.icon(
-                                              onPressed: () =>
-                                                  PortabilitySheet.show(
-                                                context,
-                                              ),
+                                              onPressed: () async {
+                                                final ok =
+                                                    await ensurePinVerifiedIfEnabled(
+                                                  context,
+                                                  reason:
+                                                      'Verify PIN to restore a backup',
+                                                );
+                                                if (!ok || !context.mounted) {
+                                                  return;
+                                                }
+                                                PortabilitySheet.show(context);
+                                              },
                                               icon: const Icon(
                                                 Icons.unarchive_rounded,
                                                 size: 17,
@@ -617,6 +716,35 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                   );
                                 }
 
+                                final sortedSubjects = List<Subject>.from(subjects);
+                                switch (_sortMode) {
+                                  case SubjectSortMode.recent:
+                                    sortedSubjects.sort(
+                                      (a, b) =>
+                                          b.createdAt.compareTo(a.createdAt),
+                                    );
+                                  case SubjectSortMode.examSoonest:
+                                    sortedSubjects.sort((a, b) {
+                                      final ad = a.daysUntilExam();
+                                      final bd = b.daysUntilExam();
+                                      if (ad == null && bd == null) {
+                                        return b.createdAt
+                                            .compareTo(a.createdAt);
+                                      }
+                                      if (ad == null) return 1;
+                                      if (bd == null) return -1;
+                                      final aPast = ad < 0;
+                                      final bPast = bd < 0;
+                                      if (aPast != bPast) return aPast ? 1 : -1;
+                                      return ad.compareTo(bd);
+                                    });
+                                  case SubjectSortMode.progress:
+                                    sortedSubjects.sort(
+                                      (a, b) => a.revisionProgress
+                                          .compareTo(b.revisionProgress),
+                                    );
+                                }
+
                                 return SliverPadding(
                                   padding: EdgeInsets.fromLTRB(
                                     20,
@@ -628,9 +756,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     crossAxisCount: columns,
                                     mainAxisSpacing: 14,
                                     crossAxisSpacing: 14,
-                                    childCount: subjects.length,
+                                    childCount: sortedSubjects.length,
                                     itemBuilder: (context, index) {
-                                      final subject = subjects[index];
+                                      final subject = sortedSubjects[index];
                                       return BentoSubjectCard(
                                         subject: subject,
                                         index: index,
@@ -824,11 +952,25 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     context,
                     activeSubjectId: selectedId,
                   ),
-                  onOpenByok: () => ByokSettingsSheet.show(context),
-                  onOpenPortability: () => PortabilitySheet.show(
-                    context,
-                    initialSubjectId: activeSubject?.id,
-                  ),
+                  onOpenByok: () async {
+                    final ok = await ensurePinVerifiedIfEnabled(
+                      context,
+                      reason: 'Verify PIN to open BYOK AI Settings',
+                    );
+                    if (!ok || !context.mounted) return;
+                    ByokSettingsSheet.show(context);
+                  },
+                  onOpenPortability: () async {
+                    final ok = await ensurePinVerifiedIfEnabled(
+                      context,
+                      reason: 'Verify PIN to access Backup & Restore',
+                    );
+                    if (!ok || !context.mounted) return;
+                    PortabilitySheet.show(
+                      context,
+                      initialSubjectId: activeSubject?.id,
+                    );
+                  },
                   onOpenPermissions: () => PermissionsSheet.show(context),
                   onOpenUpdates: () => AppUpdateSheet.show(context),
                   onOpenFeedback: () => FeedbackSheet.show(context),

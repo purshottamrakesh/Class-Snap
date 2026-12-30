@@ -107,8 +107,8 @@ Future<StagedZipInspectResult> inspectAndStageZipFromDisk({
       archive = ZipDecoder().decodeStream(inputStream, verify: true);
     } on FormatException {
       rethrow;
-    } catch (e) {
-      throw FormatException('Invalid or corrupted ZIP backup: $e');
+    } catch (_) {
+      throw const FormatException('Invalid or corrupted ZIP backup.');
     }
 
     if (archive.length > maxArchiveEntries) {

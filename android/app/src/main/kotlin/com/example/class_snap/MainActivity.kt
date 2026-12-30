@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -40,8 +41,20 @@ class MainActivity : FlutterActivity() {
                         try {
                             openUnknownSourcesSettings()
                             result.success(true)
-                        } catch (e: Exception) {
-                            result.error("SETTINGS_ERROR", e.message, null)
+                        } catch (_: Exception) {
+                            result.error("SETTINGS_ERROR", "Unable to open install settings.", null)
+                        }
+                    }
+
+                    "setSecureScreen" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        runOnUiThread {
+                            if (enabled) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                            result.success(true)
                         }
                     }
 
@@ -86,8 +99,11 @@ class MainActivity : FlutterActivity() {
         val rawPath = call.argument<String>("path")
         val openSettingsIfNeeded = call.argument<Boolean>("openSettingsIfNeeded") ?: true
         val apkFile = resolveAppOwnedFile(rawPath)
-        if (apkFile == null || apkFile.length() <= 0L) {
-            result.error("INVALID_APK", "Verified APK file was not found in app storage.", null)
+        val updatesRoot = File(cacheDir, "updates").canonicalFile
+        val inUpdatesDir = apkFile != null &&
+            apkFile.canonicalFile.path.startsWith("${updatesRoot.path}${File.separator}")
+        if (apkFile == null || !inUpdatesDir || apkFile.length() <= 0L) {
+            result.error("INVALID_APK", "Verified APK file was not found in app update storage.", null)
             return
         }
 
@@ -114,8 +130,8 @@ class MainActivity : FlutterActivity() {
             }
             startActivity(intent)
             result.success("launched")
-        } catch (e: Exception) {
-            result.error("INSTALL_FAILED", e.message ?: "Unable to launch package installer.", null)
+        } catch (_: Exception) {
+            result.error("INSTALL_FAILED", "Unable to launch package installer.", null)
         }
     }
 
@@ -209,11 +225,11 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
                     result.error(
                         "SAVE_DOWNLOADS_FAILED",
-                        e.message ?: "Failed saving file to Downloads.",
+                        "Unable to save file to Downloads. Please check storage space and try again.",
                         null
                     )
                 }
@@ -235,6 +251,31 @@ class MainActivity : FlutterActivity() {
         return candidate
     }
 
+    private fun stageFileForSharing(sourceFile: File): File {
+        val sharesDir = File(cacheDir, "shares")
+        if (!sharesDir.exists()) {
+            sharesDir.mkdirs()
+        }
+        val cutoff = System.currentTimeMillis() - (60L * 60L * 1000L)
+        sharesDir.listFiles()?.forEach { old ->
+            if (old.isFile && old.lastModified() < cutoff) {
+                try {
+                    old.delete()
+                } catch (_: Exception) {}
+            }
+        }
+        val safeName = sourceFile.name
+            .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F]"), "_")
+            .ifBlank { "shared_export" }
+        val staged = File(sharesDir, "${System.currentTimeMillis()}_$safeName")
+        sourceFile.inputStream().use { input ->
+            staged.outputStream().use { out ->
+                input.copyTo(out, bufferSize = 64 * 1024)
+            }
+        }
+        return staged
+    }
+
     private fun handleShareFile(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path")
         val mimeType = call.argument<String>("mimeType") ?: "*/*"
@@ -248,10 +289,11 @@ class MainActivity : FlutterActivity() {
         }
 
         try {
+            val stagedFile = stageFileForSharing(file)
             val uri = FileProvider.getUriForFile(
                 this,
                 "$packageName.fileprovider",
-                file
+                stagedFile
             )
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
@@ -267,8 +309,8 @@ class MainActivity : FlutterActivity() {
             }
             startActivity(chooser)
             result.success(true)
-        } catch (e: Exception) {
-            result.error("SHARE_FAILED", e.message ?: "Unable to share file.", null)
+        } catch (_: Exception) {
+            result.error("SHARE_FAILED", "Unable to share file right now.", null)
         }
     }
 }

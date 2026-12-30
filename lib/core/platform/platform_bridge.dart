@@ -104,6 +104,19 @@ class PlatformBridge {
     return DownloadsSaveResult(uri: uri, displayPath: displayPath);
   }
 
+  static Future<bool> setSecureScreen(bool enabled) async {
+    if (!_isAndroidNative) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'setSecureScreen',
+        {'enabled': enabled},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> shareFile({
     required String path,
     required String mimeType,
